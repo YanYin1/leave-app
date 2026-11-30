@@ -20,6 +20,24 @@ import {
 const DB_KEY = 'shiftoff_static_db_v1';
 const SESSION_KEY = 'shiftoff_static_session_id';
 
+function sanitizeFixedWeekdays(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<number>();
+  for (const item of raw) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 1 && n <= 7) {
+      valid.add(n);
+    }
+  }
+  return Array.from(valid).sort((a, b) => a - b);
+}
+
+function getIsoWeekdayFromYMD(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
 function createSeedDatabase(): StoreDatabase {
   const nowIso = new Date().toISOString();
   const nextMon = getNextWeekStart();
@@ -109,7 +127,12 @@ function normalizeDb(raw: unknown): StoreDatabase {
           ? s.lockTime
           : '21:30',
     },
-    employees: Array.isArray(parsed.employees) ? parsed.employees : defaults.employees,
+    employees: (Array.isArray(parsed.employees) ? parsed.employees : defaults.employees).map(
+      (emp) => ({
+        ...emp,
+        fixedOffWeekdays: sanitizeFixedWeekdays(emp.fixedOffWeekdays),
+      }),
+    ),
     leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
   };
 }
@@ -237,7 +260,29 @@ export function localFetchSchedule(rawWeekStart: string): ScheduleResponse {
     .sort((a, b) => (a.isAdmin !== b.isAdmin ? (a.isAdmin ? -1 : 1) : a.id.localeCompare(b.id)));
   const daySet = new Set(days);
   const activeIds = new Set(employees.map((e) => e.id));
-  const leaves = db.leaves.filter((l) => daySet.has(l.date) && activeIds.has(l.employeeId));
+  const entryMap = new Map<string, LeaveEntry>();
+  for (const l of db.leaves) {
+    if (daySet.has(l.date) && activeIds.has(l.employeeId)) {
+      entryMap.set(`${l.employeeId}_${l.date}`, l);
+    }
+  }
+  for (const emp of employees) {
+    const fixedDays = emp.fixedOffWeekdays ?? [];
+    if (fixedDays.length === 0) continue;
+    for (const day of days) {
+      if (fixedDays.includes(getIsoWeekdayFromYMD(day))) {
+        entryMap.set(`${emp.id}_${day}`, {
+          id: `fixed_${emp.id}_${day}`,
+          employeeId: emp.id,
+          date: day,
+          updatedAt: emp.createdAt,
+          updatedBy: 'SYSTEM_FIXED',
+          isFixed: true,
+        });
+      }
+    }
+  }
+  const leaves = Array.from(entryMap.values());
 
   return {
     weekStart,
@@ -278,6 +323,11 @@ export function localToggleLeave(payload: {
   const targetEmp = db.employees.find((e) => e.id === targetId && e.active);
   if (!targetEmp) throw new Error('找不到此有效員工編號');
 
+  const dateIsoWeekday = getIsoWeekdayFromYMD(payload.date);
+  if (targetEmp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
+    throw new Error('此日期為管理員設定的每週固定休假日，請至「員工與權限管理」調整');
+  }
+
   const existingIdx = db.leaves.findIndex((l) => l.employeeId === targetId && l.date === payload.date);
   if (payload.mode === 'remove' || (payload.mode !== 'upsert' && existingIdx !== -1)) {
     if (existingIdx !== -1) db.leaves.splice(existingIdx, 1);
@@ -287,11 +337,20 @@ export function localToggleLeave(payload: {
 
   const dailyMax = db.settings.dailyMaxLeave ?? 2;
   if (!actor.isAdmin && dailyMax > 0 && existingIdx === -1) {
-    const activeIdSet = new Set(db.employees.filter((e) => e.active).map((e) => e.id));
-    const dayLeaveCount = db.leaves.filter(
-      (l) => l.date === payload.date && activeIdSet.has(l.employeeId),
-    ).length;
-    if (dayLeaveCount >= dailyMax) {
+    const activeEmployees = db.employees.filter((e) => e.active);
+    const activeIdSet = new Set(activeEmployees.map((e) => e.id));
+    const offEmployeeIds = new Set<string>();
+    for (const l of db.leaves) {
+      if (l.date === payload.date && activeIdSet.has(l.employeeId)) {
+        offEmployeeIds.add(l.employeeId);
+      }
+    }
+    for (const emp of activeEmployees) {
+      if (emp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
+        offEmployeeIds.add(emp.id);
+      }
+    }
+    if (offEmployeeIds.size >= dailyMax) {
       throw new Error(
         `${formatShortDate(payload.date)} 排休名額已滿（每日全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
       );
@@ -324,6 +383,7 @@ export function localCreateEmployee(payload: {
   role: string;
   isAdmin: boolean;
   weeklyLeaveLimit: number;
+  fixedOffWeekdays?: number[];
 }): { employee: Employee } {
   const db = readDb();
   const actor = requireCurrentUser(db);
@@ -337,6 +397,7 @@ export function localCreateEmployee(payload: {
     role: payload.role.trim(),
     isAdmin: payload.isAdmin,
     weeklyLeaveLimit: payload.weeklyLeaveLimit,
+    fixedOffWeekdays: sanitizeFixedWeekdays(payload.fixedOffWeekdays),
     active: true,
     createdAt: new Date().toISOString(),
   };
@@ -348,7 +409,9 @@ export function localCreateEmployee(payload: {
 
 export function localUpdateEmployee(
   targetRawId: string,
-  payload: Partial<Pick<Employee, 'id' | 'name' | 'role' | 'isAdmin' | 'weeklyLeaveLimit' | 'active'>>,
+  payload: Partial<
+    Pick<Employee, 'id' | 'name' | 'role' | 'isAdmin' | 'weeklyLeaveLimit' | 'fixedOffWeekdays' | 'active'>
+  >,
 ): { employee: Employee; newToken?: string } {
   const db = readDb();
   const actor = requireCurrentUser(db);
@@ -390,6 +453,9 @@ export function localUpdateEmployee(
   emp.isAdmin = nextIsAdmin;
   emp.active = nextActive;
   if (payload.weeklyLeaveLimit !== undefined) emp.weeklyLeaveLimit = payload.weeklyLeaveLimit;
+  if (payload.fixedOffWeekdays !== undefined) {
+    emp.fixedOffWeekdays = sanitizeFixedWeekdays(payload.fixedOffWeekdays);
+  }
   if (!db.settings.roles.includes(emp.role)) db.settings.roles.push(emp.role);
 
   writeDb(db);

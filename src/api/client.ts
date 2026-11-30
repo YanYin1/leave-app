@@ -182,6 +182,7 @@ export async function createEmployee(payload: {
   role: string;
   isAdmin: boolean;
   weeklyLeaveLimit: number;
+  fixedOffWeekdays?: number[];
 }): Promise<{ employee: Employee }> {
   return withFallback(
     () =>
@@ -195,7 +196,9 @@ export async function createEmployee(payload: {
 
 export async function updateEmployee(
   id: string,
-  payload: Partial<Pick<Employee, 'id' | 'name' | 'role' | 'isAdmin' | 'weeklyLeaveLimit' | 'active'>>,
+  payload: Partial<
+    Pick<Employee, 'id' | 'name' | 'role' | 'isAdmin' | 'weeklyLeaveLimit' | 'fixedOffWeekdays' | 'active'>
+  >,
 ): Promise<{ employee: Employee; newToken?: string }> {
   return withFallback(
     async () => {

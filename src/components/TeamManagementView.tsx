@@ -21,6 +21,30 @@ import {
 } from '../api/client.ts';
 import { formatLockWeekdayLabel } from '../utils/date.ts';
 
+const FIXED_WEEKDAYS = [
+  { value: 1, short: '一', label: '週一' },
+  { value: 2, short: '二', label: '週二' },
+  { value: 3, short: '三', label: '週三' },
+  { value: 4, short: '四', label: '週四' },
+  { value: 5, short: '五', label: '週五' },
+  { value: 6, short: '六', label: '週六' },
+  { value: 7, short: '日', label: '週日' },
+] as const;
+
+function toggleWeekdayList(list: number[], day: number): number[] {
+  return list.includes(day)
+    ? list.filter((d) => d !== day)
+    : [...list, day].sort((a, b) => a - b);
+}
+
+function formatFixedWeekdaysSummary(days?: number[]): string {
+  if (!days || days.length === 0) return '';
+  return days
+    .map((d) => FIXED_WEEKDAYS.find((opt) => opt.value === d)?.label ?? '')
+    .filter(Boolean)
+    .join('、');
+}
+
 interface TeamManagementViewProps {
   currentUser: Employee;
   onRosterUpdated: () => Promise<void>;
@@ -41,6 +65,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
   const [useCustomRole, setUseCustomRole] = useState(false);
   const [newLimit, setNewLimit] = useState(2);
   const [newIsAdmin, setNewIsAdmin] = useState(false);
+  const [newFixedWeekdays, setNewFixedWeekdays] = useState<number[]>([]);
   const [adding, setAdding] = useState(false);
 
   // Roster Search & Edit
@@ -51,6 +76,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState('');
   const [editLimit, setEditLimit] = useState(2);
+  const [editFixedWeekdays, setEditFixedWeekdays] = useState<number[]>([]);
   const [savingEmpId, setSavingEmpId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -138,12 +164,14 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
         role: resolvedRole,
         isAdmin: newIsAdmin,
         weeklyLeaveLimit: newLimit,
+        fixedOffWeekdays: newFixedWeekdays,
       });
       setNewId('');
       setNewName('');
       setCustomRoleInput('');
       setUseCustomRole(false);
       setNewIsAdmin(false);
+      setNewFixedWeekdays([]);
       await loadData();
       await onRosterUpdated();
       flashSuccess('已成功新增員工至登入名單');
@@ -192,6 +220,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
     setEditName(emp.name);
     setEditRole(emp.role);
     setEditLimit(emp.weeklyLeaveLimit);
+    setEditFixedWeekdays(emp.fixedOffWeekdays ?? []);
   }
 
   async function handleSaveEdit(e: React.FormEvent) {
@@ -205,6 +234,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
         name: editName.trim(),
         role: editRole.trim(),
         weeklyLeaveLimit: editLimit,
+        fixedOffWeekdays: editFixedWeekdays,
       });
       setEditingEmp(null);
       await loadData();
@@ -450,6 +480,36 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
               <span>{adding ? '新增中...' : '加入名單'}</span>
             </button>
           </div>
+
+          <div className="sm:col-span-2 lg:col-span-6 pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <span className="text-xs font-semibold text-slate-700 shrink-0">
+              每週固定休假（自動佔當日名額）：
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FIXED_WEEKDAYS.map((opt) => {
+                const selected = newFixedWeekdays.includes(opt.value);
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setNewFixedWeekdays((prev) => toggleWeekdayList(prev, opt.value))}
+                    className={`min-w-[40px] min-h-[36px] px-2.5 py-1 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-teal-700 border-teal-700 text-white'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            {newFixedWeekdays.length > 0 && (
+              <span className="text-xs text-teal-800 font-medium">
+                已選：{formatFixedWeekdaysSummary(newFixedWeekdays)}
+              </span>
+            )}
+          </div>
         </form>
       </div>
 
@@ -526,6 +586,11 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                       <div className="text-xs text-slate-500 mt-1 tabular-nums">
                         {emp.role} · 週休建議 {emp.weeklyLeaveLimit > 0 ? `${emp.weeklyLeaveLimit} 天` : '不限'}
                       </div>
+                      {(emp.fixedOffWeekdays?.length ?? 0) > 0 && (
+                        <div className="text-xs text-teal-800 font-medium mt-1">
+                          固定休：{formatFixedWeekdaysSummary(emp.fixedOffWeekdays)}（佔名額）
+                        </div>
+                      )}
                     </div>
 
                     <button
@@ -623,6 +688,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                 <th className="py-3 px-4 whitespace-nowrap">姓名</th>
                 <th className="py-3 px-4 whitespace-nowrap">職位</th>
                 <th className="py-3 px-4 whitespace-nowrap text-right">週休建議</th>
+                <th className="py-3 px-4 whitespace-nowrap">固定休假（佔名額）</th>
                 <th className="py-3 px-4 whitespace-nowrap">管理員權限</th>
                 <th className="py-3 px-4 whitespace-nowrap">帳號狀態</th>
                 <th className="py-3 px-4 whitespace-nowrap text-right">操作</th>
@@ -631,13 +697,13 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
             <tbody className="divide-y divide-slate-100 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     載入名單中...
                   </td>
                 </tr>
               ) : filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">
+                  <td colSpan={8} className="py-10 text-center text-slate-500">
                     沒有符合條件的員工資料
                   </td>
                 </tr>
@@ -645,6 +711,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                 filteredEmployees.map((emp) => {
                   const isSelf = emp.id === currentUser.id;
                   const isBusy = savingEmpId === emp.id;
+                  const fixedSummary = formatFixedWeekdaysSummary(emp.fixedOffWeekdays);
 
                   return (
                     <tr
@@ -665,6 +732,19 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                       <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{emp.role}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {emp.weeklyLeaveLimit > 0 ? `${emp.weeklyLeaveLimit} 天` : '不限'}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => startEdit(emp)}
+                          className={`text-xs px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
+                            fixedSummary
+                              ? 'bg-teal-50 border-teal-200 text-teal-800 font-semibold hover:bg-teal-100'
+                              : 'bg-white border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {fixedSummary || '未設定'}
+                        </button>
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <button
@@ -1060,6 +1140,38 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                   <option value={4}>4 天</option>
                   <option value={5}>5 天</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  每週固定休假（自動計入每日名額）
+                </label>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {FIXED_WEEKDAYS.map((opt) => {
+                    const selected = editFixedWeekdays.includes(opt.value);
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() =>
+                          setEditFixedWeekdays((prev) => toggleWeekdayList(prev, opt.value))
+                        }
+                        className={`min-h-[40px] rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-teal-700 border-teal-700 text-white'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.short}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  {editFixedWeekdays.length > 0
+                    ? `已設定每${formatFixedWeekdaysSummary(editFixedWeekdays)}固定休假，將自動佔用當日排休名額。`
+                    : '未設定固定休假，員工可自行選擇排休日期。'}
+                </p>
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2">

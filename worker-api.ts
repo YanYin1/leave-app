@@ -76,6 +76,24 @@ function getMondayFromYMD(ymd: string): string {
   return `${yy}-${mm}-${dd}`;
 }
 
+function sanitizeFixedWeekdays(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<number>();
+  for (const item of raw) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 1 && n <= 7) {
+      valid.add(n);
+    }
+  }
+  return Array.from(valid).sort((a, b) => a - b);
+}
+
+function getIsoWeekdayFromYMD(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
 function getLockCutoffYMD(weekStartYMD: string, lockWeekday = 3): string {
   const clamped = Math.max(1, Math.min(7, Math.floor(lockWeekday || 3)));
   return addDaysYMD(weekStartYMD, clamped - 8);
@@ -186,6 +204,12 @@ async function readStore(kv: KVNamespaceLike): Promise<StoreDatabase> {
         ? s.lockTime
         : '21:30',
   };
+  parsed.employees = (Array.isArray(parsed.employees) ? parsed.employees : defaults.employees).map(
+    (emp) => ({
+      ...emp,
+      fixedOffWeekdays: sanitizeFixedWeekdays(emp.fixedOffWeekdays),
+    }),
+  );
   return parsed as StoreDatabase;
 }
 
@@ -413,7 +437,29 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       .sort((a, b) => (a.isAdmin !== b.isAdmin ? (a.isAdmin ? -1 : 1) : a.id.localeCompare(b.id)));
     const daySet = new Set(days);
     const activeIds = new Set(employees.map((e) => e.id));
-    const leaves = db.leaves.filter((l) => daySet.has(l.date) && activeIds.has(l.employeeId));
+    const entryMap = new Map<string, LeaveEntry>();
+    for (const l of db.leaves) {
+      if (daySet.has(l.date) && activeIds.has(l.employeeId)) {
+        entryMap.set(`${l.employeeId}_${l.date}`, l);
+      }
+    }
+    for (const emp of employees) {
+      const fixedDays = emp.fixedOffWeekdays ?? [];
+      if (fixedDays.length === 0) continue;
+      for (const day of days) {
+        if (fixedDays.includes(getIsoWeekdayFromYMD(day))) {
+          entryMap.set(`${emp.id}_${day}`, {
+            id: `fixed_${emp.id}_${day}`,
+            employeeId: emp.id,
+            date: day,
+            updatedAt: emp.createdAt,
+            updatedBy: 'SYSTEM_FIXED',
+            isFixed: true,
+          });
+        }
+      }
+    }
+    const leaves = Array.from(entryMap.values());
 
     return jsonResponse({
       weekStart,
@@ -465,6 +511,14 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       return jsonResponse({ error: '找不到此有效員工編號' }, 400);
     }
 
+    const dateIsoWeekday = getIsoWeekdayFromYMD(date);
+    if (targetEmp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
+      return jsonResponse(
+        { error: '此日期為管理員設定的每週固定休假日，請至「員工與權限管理」調整' },
+        400,
+      );
+    }
+
     const existingIdx = db.leaves.findIndex((l) => l.employeeId === targetId && l.date === date);
     if (mode === 'remove' || (mode !== 'upsert' && existingIdx !== -1)) {
       if (existingIdx !== -1) {
@@ -476,11 +530,20 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
     const dailyMax = db.settings.dailyMaxLeave ?? 2;
     if (!actor.isAdmin && dailyMax > 0 && existingIdx === -1) {
-      const activeIdSet = new Set(db.employees.filter((e) => e.active).map((e) => e.id));
-      const dayLeaveCount = db.leaves.filter(
-        (l) => l.date === date && activeIdSet.has(l.employeeId),
-      ).length;
-      if (dayLeaveCount >= dailyMax) {
+      const activeEmployees = db.employees.filter((e) => e.active);
+      const activeIdSet = new Set(activeEmployees.map((e) => e.id));
+      const offEmployeeIds = new Set<string>();
+      for (const l of db.leaves) {
+        if (l.date === date && activeIdSet.has(l.employeeId)) {
+          offEmployeeIds.add(l.employeeId);
+        }
+      }
+      for (const emp of activeEmployees) {
+        if (emp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
+          offEmployeeIds.add(emp.id);
+        }
+      }
+      if (offEmployeeIds.size >= dailyMax) {
         return jsonResponse(
           {
             error: `${formatShortMMDD(date)} 排休名額已滿（每日全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
@@ -519,6 +582,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     const role = typeof body.role === 'string' ? body.role.trim().slice(0, 20) : '';
     const isAdmin = Boolean(body.isAdmin);
     const weeklyLeaveLimit = Math.max(0, Math.min(7, Number(body.weeklyLeaveLimit ?? 2) || 0));
+    const fixedOffWeekdays = sanitizeFixedWeekdays(body.fixedOffWeekdays);
 
     if (!id || !isValidEmployeeId(id)) {
       return jsonResponse({ error: '員工編號需為 2–16 碼英數字（可含 - 或 _）' }, 400);
@@ -535,6 +599,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       role,
       isAdmin,
       weeklyLeaveLimit,
+      fixedOffWeekdays,
       active: true,
       createdAt: new Date().toISOString(),
     };
@@ -570,6 +635,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         body.weeklyLeaveLimit !== undefined
           ? Math.max(0, Math.min(7, Number(body.weeklyLeaveLimit) || 0))
           : emp.weeklyLeaveLimit;
+      const nextFixedOffWeekdays =
+        body.fixedOffWeekdays !== undefined
+          ? sanitizeFixedWeekdays(body.fixedOffWeekdays)
+          : sanitizeFixedWeekdays(emp.fixedOffWeekdays);
 
       if (emp.id === actor.id && !nextActive) {
         return jsonResponse({ error: '無法停用自己目前登入的帳號' }, 400);
@@ -597,6 +666,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       emp.isAdmin = nextIsAdmin;
       emp.active = nextActive;
       emp.weeklyLeaveLimit = nextLimit;
+      emp.fixedOffWeekdays = nextFixedOffWeekdays;
       if (!db.settings.roles.includes(nextRole)) db.settings.roles.push(nextRole);
 
       await writeStore(kv, db);

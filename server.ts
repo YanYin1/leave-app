@@ -4,8 +4,14 @@ import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
-import { getAuthSecret, getTaiwanNow, mutateStore, readStore } from './server/store.ts';
-import type { Employee } from './src/types.ts';
+import {
+  getAuthSecret,
+  getTaiwanNow,
+  mutateStore,
+  readStore,
+  sanitizeFixedWeekdays,
+} from './server/store.ts';
+import type { Employee, LeaveEntry } from './src/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const WEEKDAY_LABELS = ['週一', '週二', '週三', '週四', '週五', '週六', '週日'];
@@ -46,6 +52,12 @@ function getMondayFromYMD(ymd: string): string {
   const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(dt.getUTCDate()).padStart(2, '0');
   return `${yy}-${mm}-${dd}`;
+}
+
+function getIsoWeekdayFromYMD(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return day === 0 ? 7 : day;
 }
 
 function getLockCutoffYMD(weekStartYMD: string, lockWeekday = 3): string {
@@ -244,7 +256,29 @@ async function startServer(): Promise<void> {
 
     const daySet = new Set(days);
     const activeIds = new Set(activeEmployees.map((e) => e.id));
-    const leaves = db.leaves.filter((l) => daySet.has(l.date) && activeIds.has(l.employeeId));
+    const entryMap = new Map<string, LeaveEntry>();
+    for (const l of db.leaves) {
+      if (daySet.has(l.date) && activeIds.has(l.employeeId)) {
+        entryMap.set(`${l.employeeId}_${l.date}`, l);
+      }
+    }
+    for (const emp of activeEmployees) {
+      const fixedDays = emp.fixedOffWeekdays ?? [];
+      if (fixedDays.length === 0) continue;
+      for (const day of days) {
+        if (fixedDays.includes(getIsoWeekdayFromYMD(day))) {
+          entryMap.set(`${emp.id}_${day}`, {
+            id: `fixed_${emp.id}_${day}`,
+            employeeId: emp.id,
+            date: day,
+            updatedAt: emp.createdAt,
+            updatedBy: 'SYSTEM_FIXED',
+            isFixed: true,
+          });
+        }
+      }
+    }
+    const leaves = Array.from(entryMap.values());
 
     res.json({
       weekStart,
@@ -301,6 +335,11 @@ async function startServer(): Promise<void> {
           throw new Error('找不到此有效員工編號');
         }
 
+        const dateIsoWeekday = getIsoWeekdayFromYMD(date);
+        if (targetEmp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
+          throw new Error('此日期為管理員設定的每週固定休假日，請至「員工與權限管理」調整');
+        }
+
         const existingIndex = db.leaves.findIndex((l) => l.employeeId === targetId && l.date === date);
         const nowIso = new Date().toISOString();
 
@@ -313,12 +352,21 @@ async function startServer(): Promise<void> {
 
         const dailyMax = db.settings.dailyMaxLeave ?? 2;
         if (!actor.isAdmin && dailyMax > 0 && existingIndex === -1) {
-          const activeIdSet = new Set(db.employees.filter((e) => e.active).map((e) => e.id));
-          const dayLeaveCount = db.leaves.filter(
-            (l) => l.date === date && activeIdSet.has(l.employeeId),
-          ).length;
+          const activeEmployees = db.employees.filter((e) => e.active);
+          const activeIdSet = new Set(activeEmployees.map((e) => e.id));
+          const offEmployeeIds = new Set<string>();
+          for (const l of db.leaves) {
+            if (l.date === date && activeIdSet.has(l.employeeId)) {
+              offEmployeeIds.add(l.employeeId);
+            }
+          }
+          for (const emp of activeEmployees) {
+            if (emp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
+              offEmployeeIds.add(emp.id);
+            }
+          }
 
-          if (dayLeaveCount >= dailyMax) {
+          if (offEmployeeIds.size >= dailyMax) {
             throw new Error(
               `QUOTA:${formatShortMMDD(date)} 排休名額已滿（每日全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
             );
@@ -367,6 +415,7 @@ async function startServer(): Promise<void> {
     const role = typeof req.body?.role === 'string' ? req.body.role.trim().slice(0, 20) : '';
     const isAdmin = Boolean(req.body?.isAdmin);
     const weeklyLeaveLimit = Math.max(0, Math.min(7, Number(req.body?.weeklyLeaveLimit ?? 2) || 0));
+    const fixedOffWeekdays = sanitizeFixedWeekdays(req.body?.fixedOffWeekdays);
 
     if (!id || !isValidEmployeeId(id)) {
       res.status(400).json({ error: '員工編號需為 2–16 碼英數字（可含 - 或 _）' });
@@ -392,6 +441,7 @@ async function startServer(): Promise<void> {
           role,
           isAdmin,
           weeklyLeaveLimit,
+          fixedOffWeekdays,
           active: true,
           createdAt: new Date().toISOString(),
         };
@@ -444,6 +494,10 @@ async function startServer(): Promise<void> {
           req.body?.weeklyLeaveLimit !== undefined
             ? Math.max(0, Math.min(7, Number(req.body.weeklyLeaveLimit) || 0))
             : emp.weeklyLeaveLimit;
+        const nextFixedOffWeekdays =
+          req.body?.fixedOffWeekdays !== undefined
+            ? sanitizeFixedWeekdays(req.body.fixedOffWeekdays)
+            : sanitizeFixedWeekdays(emp.fixedOffWeekdays);
 
         if (emp.id === actor.id && !nextActive) {
           throw new Error('無法停用自己目前登入的帳號');
@@ -474,6 +528,7 @@ async function startServer(): Promise<void> {
         emp.isAdmin = nextIsAdmin;
         emp.active = nextActive;
         emp.weeklyLeaveLimit = nextLimit;
+        emp.fixedOffWeekdays = nextFixedOffWeekdays;
 
         if (!db.settings.roles.includes(nextRole)) {
           db.settings.roles.push(nextRole);

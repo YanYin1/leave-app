@@ -7,6 +7,18 @@ import type { Employee, LeaveEntry, StoreDatabase, StoreSettings } from '../src/
 const PRIMARY_DATA_DIR = path.resolve(process.cwd(), 'data');
 const FALLBACK_DATA_DIR = path.join(os.tmpdir(), 'shiftoff-data');
 
+export function sanitizeFixedWeekdays(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<number>();
+  for (const item of raw) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 1 && n <= 7) {
+      valid.add(n);
+    }
+  }
+  return Array.from(valid).sort((a, b) => a - b);
+}
+
 export function getTaiwanNow(): { ymd: string; hm: string } {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Taipei',
@@ -264,9 +276,16 @@ function normalizeStore(raw: unknown): StoreDatabase {
     lockTime,
   };
 
+  const employees = (Array.isArray(parsed.employees) ? parsed.employees : defaults.employees).map(
+    (emp) => ({
+      ...emp,
+      fixedOffWeekdays: sanitizeFixedWeekdays(emp.fixedOffWeekdays),
+    }),
+  );
+
   return {
     settings,
-    employees: Array.isArray(parsed.employees) ? parsed.employees : defaults.employees,
+    employees,
     leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
   };
 }

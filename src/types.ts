@@ -4,6 +4,7 @@ export interface Employee {
   role: string;
   isAdmin: boolean;
   weeklyLeaveLimit: number;
+  fixedOffWeekdays?: number[]; // 1 = Mon ... 7 = Sun (recurring weekly fixed off-days occupying daily quota)
   active: boolean;
   createdAt: string;
 }
@@ -14,6 +15,7 @@ export interface LeaveEntry {
   date: string; // YYYY-MM-DD
   updatedAt: string;
   updatedBy: string;
+  isFixed?: boolean;
 }
 
 export interface StoreSettings {
