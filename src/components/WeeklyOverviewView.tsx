@@ -461,11 +461,6 @@ export function WeeklyOverviewView({
                                 <span className="text-sm font-semibold text-slate-900 truncate">
                                   {employee.name}
                                 </span>
-                                {entry.isFixed && (
-                                  <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded shrink-0">
-                                    固定休
-                                  </span>
-                                )}
                                 {employee.id === currentUser.id && (
                                   <span className="text-[11px] font-medium text-teal-700 shrink-0">
                                     (我)
@@ -671,31 +666,27 @@ export function WeeklyOverviewView({
                                   }
                                 }}
                                 title={
-                                  entry?.isFixed
-                                    ? '每週固定休假（佔名額；請至「員工與權限管理」調整）'
-                                    : blockedByFull
-                                      ? `當日排休名額已滿（${allDayCount}/${dailyMaxLeave}），請洽管理員`
-                                      : cellEnabled
-                                        ? entry
-                                          ? `點擊取消 ${emp.name} 排休`
-                                          : `點擊為 ${emp.name} 劃定排休`
-                                        : entry
-                                          ? '排休'
-                                          : '出勤'
+                                  blockedByFull
+                                    ? `當日排休名額已滿（${allDayCount}/${dailyMaxLeave}），請洽管理員`
+                                    : cellEnabled
+                                      ? entry
+                                        ? `點擊取消 ${emp.name} 排休`
+                                        : `點擊為 ${emp.name} 劃定排休`
+                                      : entry
+                                        ? '排休'
+                                        : '出勤'
                                 }
                                 className={`w-full min-h-[44px] px-2 py-1.5 rounded-xl text-xs transition-colors flex items-center justify-center ${
-                                  entry?.isFixed
-                                    ? 'bg-teal-600/90 text-white font-semibold'
-                                    : entry
-                                      ? cellEnabled
-                                        ? 'bg-teal-700 text-white font-semibold hover:bg-teal-800'
-                                        : 'bg-teal-700/90 text-white font-semibold'
-                                      : cellEnabled
-                                        ? 'text-slate-300 hover:text-slate-700 hover:bg-slate-100'
-                                        : 'text-slate-300'
+                                  entry
+                                    ? cellEnabled
+                                      ? 'bg-teal-700 text-white font-semibold hover:bg-teal-800'
+                                      : 'bg-teal-700/90 text-white font-semibold'
+                                    : cellEnabled
+                                      ? 'text-slate-300 hover:text-slate-700 hover:bg-slate-100'
+                                      : 'text-slate-300'
                                 } ${cellEnabled ? 'cursor-pointer' : 'cursor-default'}`}
                               >
-                                {isBusy ? '...' : entry?.isFixed ? '固定休' : entry ? '排休' : blockedByFull ? '滿' : '—'}
+                                {isBusy ? '...' : entry ? '排休' : blockedByFull ? '滿' : '—'}
                               </button>
                             </td>
                           );
