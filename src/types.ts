@@ -21,7 +21,8 @@ export interface LeaveEntry {
 export interface StoreSettings {
   storeName: string;
   roles: string[];
-  dailyMaxLeave: number; // Combined daily cap across all roles (default 2; 0 = unlimited; admin can override)
+  dailyMaxLeave: number; // Weekday (Mon-Fri) daily cap across all roles (default 2; 0 = unlimited; admin can override)
+  weekendMaxLeave: number; // Weekend (Sat-Sun) daily cap across all roles (default 1; 0 = unlimited; admin can override)
   maxDailyLeaveWarning: number;
   allowEmployeesViewAll: boolean;
   showLoginHint: boolean;

@@ -109,3 +109,16 @@ export function formatWeekRangeLabel(weekStartYMD: string): string {
   const eStr = `${String(e.getMonth() + 1).padStart(2, '0')}/${String(e.getDate()).padStart(2, '0')}`;
   return `${sStr} – ${eStr}`;
 }
+
+export function isWeekendYMD(ymd: string): boolean {
+  const day = parseYMD(ymd).getDay(); // 0 = Sun, 6 = Sat
+  return day === 0 || day === 6;
+}
+
+export function getDailyLimitForDate(
+  ymd: string,
+  weekdayLimit = 2,
+  weekendLimit = 1,
+): number {
+  return isWeekendYMD(ymd) ? weekendLimit : weekdayLimit;
+}

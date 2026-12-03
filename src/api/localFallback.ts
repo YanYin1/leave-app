@@ -77,6 +77,7 @@ function createSeedDatabase(): StoreDatabase {
     storeName: '日和門市',
     roles: ['店長', '副店長', '正職', '工讀生', '計時員', '實習生'],
     dailyMaxLeave: 2,
+    weekendMaxLeave: 1,
     maxDailyLeaveWarning: 3,
     allowEmployeesViewAll: true,
     showLoginHint: true,
@@ -107,6 +108,7 @@ function normalizeDb(raw: unknown): StoreDatabase {
       storeName: typeof s.storeName === 'string' && s.storeName.trim() ? s.storeName : defaults.settings.storeName,
       roles,
       dailyMaxLeave: typeof s.dailyMaxLeave === 'number' ? Math.max(0, Math.min(20, s.dailyMaxLeave)) : 2,
+      weekendMaxLeave: typeof s.weekendMaxLeave === 'number' ? Math.max(0, Math.min(20, s.weekendMaxLeave)) : 1,
       maxDailyLeaveWarning: typeof s.maxDailyLeaveWarning === 'number' ? s.maxDailyLeaveWarning : 3,
       allowEmployeesViewAll: typeof s.allowEmployeesViewAll === 'boolean' ? s.allowEmployeesViewAll : true,
       showLoginHint: typeof s.showLoginHint === 'boolean' ? s.showLoginHint : true,
@@ -335,24 +337,28 @@ export function localToggleLeave(payload: {
     return { status: 'removed', entry: null };
   }
 
-  const dailyMax = db.settings.dailyMaxLeave ?? 2;
+  const isWeekend = dateIsoWeekday === 6 || dateIsoWeekday === 7;
+  const dailyMax = isWeekend
+    ? (db.settings.weekendMaxLeave ?? 1)
+    : (db.settings.dailyMaxLeave ?? 2);
   if (!actor.isAdmin && dailyMax > 0 && existingIdx === -1) {
     const activeEmployees = db.employees.filter((e) => e.active);
     const activeIdSet = new Set(activeEmployees.map((e) => e.id));
-    const offEmployeeIds = new Set<string>();
+    const fixedEmployeeIds = new Set(
+      activeEmployees
+        .filter((e) => e.fixedOffWeekdays?.includes(dateIsoWeekday))
+        .map((e) => e.id),
+    );
+    const quotaLeaveEmployeeIds = new Set<string>();
     for (const l of db.leaves) {
-      if (l.date === payload.date && activeIdSet.has(l.employeeId)) {
-        offEmployeeIds.add(l.employeeId);
+      if (l.date === payload.date && activeIdSet.has(l.employeeId) && !fixedEmployeeIds.has(l.employeeId)) {
+        quotaLeaveEmployeeIds.add(l.employeeId);
       }
     }
-    for (const emp of activeEmployees) {
-      if (emp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
-        offEmployeeIds.add(emp.id);
-      }
-    }
-    if (offEmployeeIds.size >= dailyMax) {
+    if (quotaLeaveEmployeeIds.size >= dailyMax) {
+      const periodLabel = isWeekend ? '週六、週日每日' : '平日每日';
       throw new Error(
-        `${formatShortDate(payload.date)} 排休名額已滿（每日全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
+        `${formatShortDate(payload.date)} 排休名額已滿（${periodLabel}全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
       );
     }
   }

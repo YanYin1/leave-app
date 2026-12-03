@@ -83,6 +83,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
   // Settings Form
   const [storeNameInput, setStoreNameInput] = useState('');
   const [dailyMaxLeaveInput, setDailyMaxLeaveInput] = useState(2);
+  const [weekendMaxLeaveInput, setWeekendMaxLeaveInput] = useState(1);
   const [warningThresholdInput, setWarningThresholdInput] = useState(3);
   const [allowPeerView, setAllowPeerView] = useState(true);
   const [showLoginHint, setShowLoginHint] = useState(true);
@@ -100,6 +101,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
       setSettings(data.settings);
       setStoreNameInput(data.settings.storeName);
       setDailyMaxLeaveInput(data.settings.dailyMaxLeave ?? 2);
+      setWeekendMaxLeaveInput(data.settings.weekendMaxLeave ?? 1);
       setWarningThresholdInput(data.settings.maxDailyLeaveWarning);
       setAllowPeerView(data.settings.allowEmployeesViewAll);
       setShowLoginHint(data.settings.showLoginHint);
@@ -271,6 +273,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
       await updateSettings({
         storeName: storeNameInput.trim() || '門市',
         dailyMaxLeave: dailyMaxLeaveInput,
+        weekendMaxLeave: weekendMaxLeaveInput,
         maxDailyLeaveWarning: warningThresholdInput,
         allowEmployeesViewAll: allowPeerView,
         showLoginHint,
@@ -483,7 +486,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
 
           <div className="sm:col-span-2 lg:col-span-6 pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2.5">
             <span className="text-xs font-semibold text-slate-700 shrink-0">
-              每週固定休假（自動佔當日名額）：
+              每週固定休假（不佔當日名額）：
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               {FIXED_WEEKDAYS.map((opt) => {
@@ -588,7 +591,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                       </div>
                       {(emp.fixedOffWeekdays?.length ?? 0) > 0 && (
                         <div className="text-xs text-teal-800 font-medium mt-1">
-                          固定休：{formatFixedWeekdaysSummary(emp.fixedOffWeekdays)}（佔名額）
+                          固定休：{formatFixedWeekdaysSummary(emp.fixedOffWeekdays)}（不佔名額）
                         </div>
                       )}
                     </div>
@@ -688,7 +691,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                 <th className="py-3 px-4 whitespace-nowrap">姓名</th>
                 <th className="py-3 px-4 whitespace-nowrap">職位</th>
                 <th className="py-3 px-4 whitespace-nowrap text-right">週休建議</th>
-                <th className="py-3 px-4 whitespace-nowrap">固定休假（佔名額）</th>
+                <th className="py-3 px-4 whitespace-nowrap">固定休假（不佔名額）</th>
                 <th className="py-3 px-4 whitespace-nowrap">管理員權限</th>
                 <th className="py-3 px-4 whitespace-nowrap">帳號狀態</th>
                 <th className="py-3 px-4 whitespace-nowrap text-right">操作</th>
@@ -861,26 +864,48 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
               />
             </div>
 
-            <div>
-              <label htmlFor="daily-max-leave-select" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                每日全店可排休人數上限（包含正職與計時員）
-              </label>
-              <select
-                id="daily-max-leave-select"
-                value={dailyMaxLeaveInput}
-                onChange={(e) => setDailyMaxLeaveInput(Number(e.target.value))}
-                className="w-full sm:w-64 min-h-[44px] px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-teal-700"
-              >
-                <option value={0}>不限人數</option>
-                <option value={1}>每日最多 1 位</option>
-                <option value={2}>每日最多 2 位（預設）</option>
-                <option value={3}>每日最多 3 位</option>
-                <option value={4}>每日最多 4 位</option>
-                <option value={5}>每日最多 5 位</option>
-                <option value={6}>每日最多 6 位</option>
-              </select>
-              <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                一般員工（含正職、工讀生、計時員）當日合計滿額後即無法點選；僅管理員可於總覽頁面手動加劃第 {(dailyMaxLeaveInput || 2) + 1} 位以上人員。
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="daily-max-leave-select" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  平日（週一～週五）每日排休上限
+                </label>
+                <select
+                  id="daily-max-leave-select"
+                  value={dailyMaxLeaveInput}
+                  onChange={(e) => setDailyMaxLeaveInput(Number(e.target.value))}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-teal-700"
+                >
+                  <option value={0}>不限人數</option>
+                  <option value={1}>每日最多 1 位</option>
+                  <option value={2}>每日最多 2 位（預設）</option>
+                  <option value={3}>每日最多 3 位</option>
+                  <option value={4}>每日最多 4 位</option>
+                  <option value={5}>每日最多 5 位</option>
+                  <option value={6}>每日最多 6 位</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="weekend-max-leave-select" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  六日（週六～週日）每日排休上限
+                </label>
+                <select
+                  id="weekend-max-leave-select"
+                  value={weekendMaxLeaveInput}
+                  onChange={(e) => setWeekendMaxLeaveInput(Number(e.target.value))}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-teal-700"
+                >
+                  <option value={0}>不限人數</option>
+                  <option value={1}>每日最多 1 位（預設）</option>
+                  <option value={2}>每日最多 2 位</option>
+                  <option value={3}>每日最多 3 位</option>
+                  <option value={4}>每日最多 4 位</option>
+                  <option value={5}>每日最多 5 位</option>
+                  <option value={6}>每日最多 6 位</option>
+                </select>
+              </div>
+              <p className="sm:col-span-2 text-[11px] text-slate-500 leading-relaxed">
+                一般員工（含正職、工讀生、計時員）當日合計滿額後即無法點選（每週固定休假不佔名額）；僅管理員可於總覽頁面手動加劃超過上限的人員。
               </p>
             </div>
 
@@ -1144,7 +1169,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                  每週固定休假（自動計入每日名額）
+                  每週固定休假（不佔每日名額）
                 </label>
                 <div className="grid grid-cols-7 gap-1.5">
                   {FIXED_WEEKDAYS.map((opt) => {
@@ -1169,7 +1194,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1.5">
                   {editFixedWeekdays.length > 0
-                    ? `已設定每${formatFixedWeekdaysSummary(editFixedWeekdays)}固定休假，將自動佔用當日排休名額。`
+                    ? `已設定每${formatFixedWeekdaysSummary(editFixedWeekdays)}固定休假，不會佔用當日排休名額。`
                     : '未設定固定休假，員工可自行選擇排休日期。'}
                 </p>
               </div>

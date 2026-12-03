@@ -7,6 +7,7 @@ import {
   formatShortDate,
   formatWeekdayLabel,
   formatWeekRangeLabel,
+  getDailyLimitForDate,
   getTaiwanNow,
   getWeekLockCutoffYMD,
   getWeekStart,
@@ -80,7 +81,9 @@ export function MyLeaveView({
     schedule?.lockCutoffDate ?? getWeekLockCutoffYMD(weekStart, lockWeekday);
   const canModifyThisWeek = currentUser.isAdmin || !isWeekLocked;
 
-  const dailyMaxLeave = settings?.dailyMaxLeave ?? 2;
+  const weekdayMaxLeave = settings?.dailyMaxLeave ?? 2;
+  const weekendMaxLeave = settings?.weekendMaxLeave ?? 1;
+  const hasDailyQuotaRule = weekdayMaxLeave > 0 || weekendMaxLeave > 0;
 
   const thisWeekStart = getWeekStart();
   const nextWeekStart = addDaysYMD(thisWeekStart, 7);
@@ -124,17 +127,18 @@ export function MyLeaveView({
       {/* Top Action & Summary Strip */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          {(currentUser.isAdmin || dailyMaxLeave > 0) && (
+          {(currentUser.isAdmin || hasDailyQuotaRule) && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-500">
               {currentUser.isAdmin && (
                 <>
                   <span className="font-mono tabular-nums">{currentUser.id}</span>
-                  {dailyMaxLeave > 0 && <span aria-hidden="true">·</span>}
+                  {hasDailyQuotaRule && <span aria-hidden="true">·</span>}
                 </>
               )}
-              {dailyMaxLeave > 0 && (
+              {hasDailyQuotaRule && (
                 <span className="text-slate-600 tabular-nums">
-                  每日全店限額 {dailyMaxLeave} 位（正職／計時員合計）
+                  平日限額 {weekdayMaxLeave > 0 ? `${weekdayMaxLeave} 位` : '不限'} ／ 六日限額{' '}
+                  {weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}（固休不佔名額）
                 </span>
               )}
               {currentUser.isAdmin && (
@@ -279,8 +283,10 @@ export function MyLeaveView({
         <div className="grid grid-cols-7 gap-1 md:hidden">
           {days.map((date, idx) => {
             const myEntry = myLeavesByDate.get(date);
-            const count = (leavesByDate.get(date) ?? []).length;
-            const isFull = dailyMaxLeave > 0 && count >= dailyMaxLeave;
+            const dayLeavesList = leavesByDate.get(date) ?? [];
+            const quotaCount = dayLeavesList.filter((l) => !l.isFixed).length;
+            const dayLimit = getDailyLimitForDate(date, weekdayMaxLeave, weekendMaxLeave);
+            const isFull = dayLimit > 0 && quotaCount >= dayLimit;
             const shortDay = formatWeekdayLabel(idx).replace('週', '');
             return (
               <button
@@ -300,7 +306,7 @@ export function MyLeaveView({
                   {formatShortDate(date).split('/')[1]}
                 </span>
                 <span className="text-[10px] font-mono tabular-nums">
-                  {myEntry ? '休' : dailyMaxLeave > 0 ? `${count}/${dailyMaxLeave}` : `${count}人`}
+                  {myEntry ? '休' : dayLimit > 0 ? `${quotaCount}/${dayLimit}` : `${dayLeavesList.length}人`}
                 </span>
               </button>
             );
@@ -316,8 +322,8 @@ export function MyLeaveView({
         </div>
         <p className="text-xs text-slate-500">
           {canModifyThisWeek
-            ? dailyMaxLeave > 0
-              ? `每日合計最多 ${dailyMaxLeave} 人（含正職與計時員）`
+            ? hasDailyQuotaRule
+              ? `平日最多 ${weekdayMaxLeave > 0 ? `${weekdayMaxLeave} 人` : '不限'} · 六日最多 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 人` : '不限'}（固定休假不佔名額）`
               : '點擊日期按鈕即可一鍵劃定排休或取消'
             : '此週已鎖定，僅供檢視排休結果'}
         </p>
@@ -341,14 +347,16 @@ export function MyLeaveView({
           {days.map((date, idx) => {
             const myEntry = myLeavesByDate.get(date) ?? null;
             const dayLeaves = leavesByDate.get(date) ?? [];
+            const quotaCount = dayLeaves.filter((l) => !l.isFixed).length;
+            const dayLimit = getDailyLimitForDate(date, weekdayMaxLeave, weekendMaxLeave);
             const otherLeaves = dayLeaves.filter((l) => l.employeeId !== currentUser.id);
             const isToday = isTodayYMD(date);
             const isBusy = busyDate === date;
             const warningThreshold = settings?.maxDailyLeaveWarning ?? 3;
             const isCrowded = dayLeaves.length > warningThreshold;
 
-            const isDayFull = dailyMaxLeave > 0 && dayLeaves.length >= dailyMaxLeave;
-            const isOverCap = dailyMaxLeave > 0 && dayLeaves.length > dailyMaxLeave;
+            const isDayFull = dayLimit > 0 && quotaCount >= dayLimit;
+            const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
             const blockedByQuota = !currentUser.isAdmin && isDayFull && !myEntry;
 
             return (
@@ -386,8 +394,8 @@ export function MyLeaveView({
                     )}
                   </div>
 
-                  {/* Combined Store Daily Quota Indicator */}
-                  {dailyMaxLeave > 0 && (
+                  {/* Combined Store Daily Quota Indicator (excluding fixed off-days) */}
+                  {dayLimit > 0 && (
                     <div
                       className={`mt-2.5 text-xs font-medium tabular-nums flex items-center justify-between ${
                         isOverCap
@@ -399,7 +407,7 @@ export function MyLeaveView({
                     >
                       <span>當日排休名額</span>
                       <span className="font-mono">
-                        {dayLeaves.length} / {dailyMaxLeave} 位
+                        {quotaCount} / {dayLimit} 位
                         {isOverCap ? ' (管理員加開)' : isDayFull ? ' (已滿)' : ''}
                       </span>
                     </div>
@@ -454,7 +462,7 @@ export function MyLeaveView({
                   ) : blockedByQuota ? (
                     <div className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-medium rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-center">
                       <span>
-                        名額已滿 ({dayLeaves.length}/{dailyMaxLeave}) · 請洽管理員
+                        名額已滿 ({quotaCount}/{dayLimit}) · 請洽管理員
                       </span>
                     </div>
                   ) : (
@@ -477,7 +485,7 @@ export function MyLeaveView({
                           : myEntry
                             ? '已排休（點選取消）'
                             : isDayFull && currentUser.isAdmin
-                              ? `管理員加劃（第 ${dayLeaves.length + 1} 位）`
+                              ? `管理員加劃（第 ${quotaCount + 1} 位名額）`
                               : '一鍵排休'}
                       </span>
                     </button>

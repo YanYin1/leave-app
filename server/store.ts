@@ -143,6 +143,7 @@ export function createInitialDatabase(): StoreDatabase {
     storeName: '日和門市',
     roles: ['店長', '副店長', '正職', '工讀生', '計時員', '實習生'],
     dailyMaxLeave: 2,
+    weekendMaxLeave: 1,
     maxDailyLeaveWarning: 3,
     allowEmployeesViewAll: true,
     showLoginHint: true,
@@ -243,6 +244,11 @@ function normalizeStore(raw: unknown): StoreDatabase {
       ? Math.max(0, Math.min(20, rawSettings.dailyMaxLeave))
       : 2;
 
+  const weekendMaxLeave =
+    typeof rawSettings.weekendMaxLeave === 'number' && Number.isFinite(rawSettings.weekendMaxLeave)
+      ? Math.max(0, Math.min(20, rawSettings.weekendMaxLeave))
+      : 1;
+
   const roles =
     Array.isArray(rawSettings.roles) && rawSettings.roles.length > 0
       ? rawSettings.roles
@@ -259,6 +265,7 @@ function normalizeStore(raw: unknown): StoreDatabase {
         : defaults.settings.storeName,
     roles,
     dailyMaxLeave,
+    weekendMaxLeave,
     maxDailyLeaveWarning:
       typeof rawSettings.maxDailyLeaveWarning === 'number'
         ? rawSettings.maxDailyLeaveWarning

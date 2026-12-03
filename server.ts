@@ -350,25 +350,29 @@ async function startServer(): Promise<void> {
           return { status: 'removed' as const, entry: null };
         }
 
-        const dailyMax = db.settings.dailyMaxLeave ?? 2;
+        const isWeekend = dateIsoWeekday === 6 || dateIsoWeekday === 7;
+        const dailyMax = isWeekend
+          ? (db.settings.weekendMaxLeave ?? 1)
+          : (db.settings.dailyMaxLeave ?? 2);
         if (!actor.isAdmin && dailyMax > 0 && existingIndex === -1) {
           const activeEmployees = db.employees.filter((e) => e.active);
           const activeIdSet = new Set(activeEmployees.map((e) => e.id));
-          const offEmployeeIds = new Set<string>();
+          const fixedEmployeeIds = new Set(
+            activeEmployees
+              .filter((e) => e.fixedOffWeekdays?.includes(dateIsoWeekday))
+              .map((e) => e.id),
+          );
+          const quotaLeaveEmployeeIds = new Set<string>();
           for (const l of db.leaves) {
-            if (l.date === date && activeIdSet.has(l.employeeId)) {
-              offEmployeeIds.add(l.employeeId);
-            }
-          }
-          for (const emp of activeEmployees) {
-            if (emp.fixedOffWeekdays?.includes(dateIsoWeekday)) {
-              offEmployeeIds.add(emp.id);
+            if (l.date === date && activeIdSet.has(l.employeeId) && !fixedEmployeeIds.has(l.employeeId)) {
+              quotaLeaveEmployeeIds.add(l.employeeId);
             }
           }
 
-          if (offEmployeeIds.size >= dailyMax) {
+          if (quotaLeaveEmployeeIds.size >= dailyMax) {
+            const periodLabel = isWeekend ? '週六、週日每日' : '平日每日';
             throw new Error(
-              `QUOTA:${formatShortMMDD(date)} 排休名額已滿（每日全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
+              `QUOTA:${formatShortMMDD(date)} 排休名額已滿（${periodLabel}全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
             );
           }
         }
@@ -603,6 +607,12 @@ async function startServer(): Promise<void> {
           const parsedMax = Number(req.body.dailyMaxLeave);
           if (Number.isFinite(parsedMax)) {
             db.settings.dailyMaxLeave = Math.max(0, Math.min(20, Math.floor(parsedMax)));
+          }
+        }
+        if (req.body?.weekendMaxLeave !== undefined) {
+          const parsedWeekendMax = Number(req.body.weekendMaxLeave);
+          if (Number.isFinite(parsedWeekendMax)) {
+            db.settings.weekendMaxLeave = Math.max(0, Math.min(20, Math.floor(parsedWeekendMax)));
           }
         }
         if (req.body?.maxDailyLeaveWarning !== undefined) {

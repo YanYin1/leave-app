@@ -20,6 +20,7 @@ import {
   formatShortDate,
   formatWeekdayLabel,
   formatWeekRangeLabel,
+  getDailyLimitForDate,
   getWeekLockCutoffYMD,
   getWeekStart,
   isTodayYMD,
@@ -69,6 +70,8 @@ export function WeeklyOverviewView({
   const lockCutoffDate =
     schedule?.lockCutoffDate ?? getWeekLockCutoffYMD(weekStart, lockWeekday);
   const dailyMaxLeave = settings?.dailyMaxLeave ?? 2;
+  const weekendMaxLeave = settings?.weekendMaxLeave ?? 1;
+  const hasDailyQuotaRule = dailyMaxLeave > 0 || weekendMaxLeave > 0;
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, Employee>();
@@ -101,17 +104,22 @@ export function WeeklyOverviewView({
     return map;
   }, [days, leaves, employeeMap]);
 
-  // Total active leaves per day across the whole store (independent of role filter)
-  const totalLeavesCountByDate = useMemo(() => {
-    const map = new Map<string, number>();
+  // Total active leaves per day (all off-days) and quota-consuming leaves (excluding fixed off-days)
+  const { totalLeavesCountByDate, quotaLeavesCountByDate } = useMemo(() => {
+    const totalMap = new Map<string, number>();
+    const quotaMap = new Map<string, number>();
     for (const day of days) {
-      map.set(day, 0);
+      totalMap.set(day, 0);
+      quotaMap.set(day, 0);
     }
     for (const l of leaves) {
       if (!employeeMap.has(l.employeeId)) continue;
-      map.set(l.date, (map.get(l.date) ?? 0) + 1);
+      totalMap.set(l.date, (totalMap.get(l.date) ?? 0) + 1);
+      if (!l.isFixed) {
+        quotaMap.set(l.date, (quotaMap.get(l.date) ?? 0) + 1);
+      }
     }
-    return map;
+    return { totalLeavesCountByDate: totalMap, quotaLeavesCountByDate: quotaMap };
   }, [days, leaves, employeeMap]);
 
   const totalLeavesThisWeek = useMemo(() => {
@@ -155,6 +163,7 @@ export function WeeklyOverviewView({
         leavesByDate,
         totalLeavesThisWeek,
         dailyMaxLeave,
+        weekendMaxLeave,
         isWeekLocked,
         lockStatusText,
       });
@@ -247,10 +256,13 @@ export function WeeklyOverviewView({
               <span>顯示人數：{allEmployees.length} 人</span>
               <span aria-hidden="true">·</span>
               <span>本週排休總計：{totalLeavesThisWeek} 人次</span>
-              {dailyMaxLeave > 0 && (
+              {hasDailyQuotaRule && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>每日全店上限：{dailyMaxLeave} 位（正職／計時員合計）</span>
+                  <span>
+                    平日上限：{dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'} ／ 六日上限：
+                    {weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}（固休不佔名額）
+                  </span>
                 </>
               )}
             </div>
@@ -355,8 +367,8 @@ export function WeeklyOverviewView({
             {currentUser.isAdmin && (
               <span className="text-xs text-slate-500">
                 {settings?.enableWeeklyLock
-                  ? `管理員權限：可不受${lockWeekdayLabel} ${lockTime} 鎖定與每日 ${dailyMaxLeave > 0 ? dailyMaxLeave : 2} 位上限限制，手動新增第 ${(dailyMaxLeave > 0 ? dailyMaxLeave : 2) + 1} 位以上人員`
-                  : `管理員權限：可不受每日 ${dailyMaxLeave > 0 ? dailyMaxLeave : 2} 位上限限制，手動新增第 ${(dailyMaxLeave > 0 ? dailyMaxLeave : 2) + 1} 位以上人員`}
+                  ? `管理員權限：可不受${lockWeekdayLabel} ${lockTime} 鎖定與平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`
+                  : `管理員權限：可不受平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`}
               </span>
             )}
           </div>
@@ -377,6 +389,8 @@ export function WeeklyOverviewView({
           {days.map((date, idx) => {
             const items = leavesByDate.get(date) ?? [];
             const allDayCount = totalLeavesCountByDate.get(date) ?? 0;
+            const quotaCount = quotaLeavesCountByDate.get(date) ?? 0;
+            const dayLimit = getDailyLimitForDate(date, dailyMaxLeave, weekendMaxLeave);
             const isToday = isTodayYMD(date);
             const isCrowded = allDayCount > warningThreshold;
             const onDutyCount = Math.max(0, allEmployees.length - items.length);
@@ -384,8 +398,8 @@ export function WeeklyOverviewView({
               (emp) => !leaveLookup.has(`${emp.id}_${date}`),
             );
 
-            const isFull = dailyMaxLeave > 0 && allDayCount >= dailyMaxLeave;
-            const isOverCap = dailyMaxLeave > 0 && allDayCount > dailyMaxLeave;
+            const isFull = dayLimit > 0 && quotaCount >= dayLimit;
+            const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
 
             return (
               <div
@@ -414,8 +428,8 @@ export function WeeklyOverviewView({
                       </span>
                     </div>
 
-                    {/* Combined Store Daily Quota */}
-                    {canSeeOthers && dailyMaxLeave > 0 && (
+                    {/* Combined Store Daily Quota (excluding fixed off-days) */}
+                    {canSeeOthers && dayLimit > 0 && (
                       <div
                         className={`mt-2 flex items-center justify-between text-xs font-mono tabular-nums px-2 py-1 rounded-lg ${
                           isOverCap
@@ -427,7 +441,7 @@ export function WeeklyOverviewView({
                       >
                         <span className="font-sans">名額</span>
                         <span>
-                          {allDayCount}/{dailyMaxLeave}
+                          {quotaCount}/{dayLimit}
                           {isOverCap ? ' 管理員加開' : isFull ? ' 已滿' : ''}
                         </span>
                       </div>
@@ -546,7 +560,7 @@ export function WeeklyOverviewView({
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>
-                          {isFull ? `加劃第 ${allDayCount + 1} 位排休` : '代劃排休'}
+                          {isFull ? `加劃第 ${quotaCount + 1} 位名額` : '代劃排休'}
                         </span>
                       </button>
                     )}
@@ -569,8 +583,10 @@ export function WeeklyOverviewView({
                   {days.map((date, idx) => {
                     const isToday = isTodayYMD(date);
                     const allDayCount = totalLeavesCountByDate.get(date) ?? 0;
-                    const isFull = dailyMaxLeave > 0 && allDayCount >= dailyMaxLeave;
-                    const isOverCap = dailyMaxLeave > 0 && allDayCount > dailyMaxLeave;
+                    const quotaCount = quotaLeavesCountByDate.get(date) ?? 0;
+                    const dayLimit = getDailyLimitForDate(date, dailyMaxLeave, weekendMaxLeave);
+                    const isFull = dayLimit > 0 && quotaCount >= dayLimit;
+                    const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
                     return (
                       <th
                         key={date}
@@ -593,8 +609,8 @@ export function WeeklyOverviewView({
                                 : 'text-slate-500'
                           }`}
                         >
-                          {dailyMaxLeave > 0
-                            ? `${allDayCount}/${dailyMaxLeave}${isOverCap ? ' 加開' : isFull ? ' 滿' : ''}`
+                          {dayLimit > 0
+                            ? `${quotaCount}/${dayLimit}${isOverCap ? ' 加開' : isFull ? ' 滿' : ''}`
                             : `共休 ${allDayCount} 人`}
                         </div>
                       </th>
@@ -644,12 +660,13 @@ export function WeeklyOverviewView({
                           const entry = leaveLookup.get(`${emp.id}_${date}`) ?? null;
                           const cellKey = `${emp.id}_${date}`;
                           const isBusy = busyKey === cellKey;
-                          const allDayCount = totalLeavesCountByDate.get(date) ?? 0;
+                          const quotaCount = quotaLeavesCountByDate.get(date) ?? 0;
+                          const dayLimit = getDailyLimitForDate(date, dailyMaxLeave, weekendMaxLeave);
                           const blockedByFull =
                             !currentUser.isAdmin &&
                             !entry &&
-                            dailyMaxLeave > 0 &&
-                            allDayCount >= dailyMaxLeave;
+                            dayLimit > 0 &&
+                            quotaCount >= dayLimit;
                           const cellEnabled = canEditRow && !blockedByFull && !entry?.isFixed;
 
                           return (
@@ -667,7 +684,7 @@ export function WeeklyOverviewView({
                                 }}
                                 title={
                                   blockedByFull
-                                    ? `當日排休名額已滿（${allDayCount}/${dailyMaxLeave}），請洽管理員`
+                                    ? `當日排休名額已滿（${quotaCount}/${dayLimit}），請洽管理員`
                                     : cellEnabled
                                       ? entry
                                         ? `點擊取消 ${emp.name} 排休`

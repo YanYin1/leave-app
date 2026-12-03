@@ -3,6 +3,7 @@ import {
   formatShortDate,
   formatWeekdayLabel,
   formatWeekRangeLabel,
+  getDailyLimitForDate,
   getTaiwanNow,
 } from './date.ts';
 
@@ -14,6 +15,7 @@ export interface ExportScheduleImageParams {
   leavesByDate: Map<string, Array<{ entry: LeaveEntry; employee: Employee }>>;
   totalLeavesThisWeek: number;
   dailyMaxLeave: number;
+  weekendMaxLeave: number;
   isWeekLocked: boolean;
   lockStatusText?: string;
 }
@@ -108,6 +110,7 @@ export async function generateScheduleImage({
   leavesByDate,
   totalLeavesThisWeek,
   dailyMaxLeave,
+  weekendMaxLeave,
   isWeekLocked,
   lockStatusText,
 }: ExportScheduleImageParams): Promise<ExportedScheduleImage> {
@@ -229,7 +232,8 @@ export async function generateScheduleImage({
   const statsParts = [
     `人數 ${employees.length} 人`,
     `本週排休 ${totalLeavesThisWeek} 人次`,
-    ...(dailyMaxLeave > 0 ? [`每日上限 ${dailyMaxLeave} 位`] : []),
+    ...(dailyMaxLeave > 0 ? [`平日上限 ${dailyMaxLeave} 位`] : []),
+    ...(weekendMaxLeave > 0 ? [`六日上限 ${weekendMaxLeave} 位`] : []),
   ];
   const statsText = statsParts.join('   ·   ');
   ctx.fillStyle = '#475569';
@@ -279,20 +283,22 @@ export async function generateScheduleImage({
     ctx.font = `700 20px ${MONO_FONT}`;
     ctx.fillText(formatShortDate(row.date), cardX + 86, leftCenterY - 12);
 
-    // Sub-stat: Off count / On-duty count
+    // Sub-stat: Off count / On-duty count & quota (excluding fixed off-days)
     const onDutyCount = Math.max(0, employees.length - row.items.length);
-    const isOverCap = dailyMaxLeave > 0 && row.items.length > dailyMaxLeave;
-    const isFull = dailyMaxLeave > 0 && row.items.length === dailyMaxLeave;
+    const dayLimit = getDailyLimitForDate(row.date, dailyMaxLeave, weekendMaxLeave);
+    const quotaCount = row.items.filter(({ entry }) => !entry.isFixed).length;
+    const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
+    const isFull = dayLimit > 0 && quotaCount === dayLimit;
 
     ctx.font = `500 13px ${SANS_FONT}`;
     ctx.fillStyle = isOverCap ? '#B91C1C' : isFull ? '#B45309' : '#64748B';
     const quotaSuffix =
-      dailyMaxLeave > 0
+      dayLimit > 0
         ? isOverCap
           ? `（管理員加開）`
           : isFull
-            ? `（已滿 ${row.items.length}/${dailyMaxLeave}）`
-            : `（${row.items.length}/${dailyMaxLeave}）`
+            ? `（已滿 ${quotaCount}/${dayLimit}）`
+            : `（${quotaCount}/${dayLimit}）`
         : '';
     ctx.fillText(
       `休 ${row.items.length} 人 · 班 ${onDutyCount} 人${quotaSuffix}`,
