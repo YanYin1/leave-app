@@ -165,8 +165,35 @@ export function getSecondLastWeekMondayOfMonth(ym: string): string {
 
 export function getMonthLockCutoffYMD(ym: string, lockWeekday = 3): string {
   const secondLastMon = getSecondLastWeekMondayOfMonth(ym);
-  const clamped = Math.max(1, Math.min(7, Math.floor(lockWeekday || 3)));
-  return addDaysYMD(secondLastMon, clamped - 1);
+  return getWeekLockCutoffYMD(secondLastMon, lockWeekday);
+}
+
+export function getDateScheduleState(
+  ymd: string,
+  lockWeekday = 3,
+  lockTime = '21:30',
+  enableLock = true,
+  nowYMD: string = getTaiwanNow().ymd,
+  nowHM: string = getTaiwanNow().hm,
+): {
+  status: 'locked' | 'open' | 'not_open';
+  openDate: string;
+  lockDate: string;
+} {
+  const ym = ymd.slice(0, 7);
+  const openDate = getMonthLockCutoffYMD(addMonthsYM(ym, -1), lockWeekday);
+  const lockDate = getWeekLockCutoffYMD(getWeekStartFromYMD(ymd), lockWeekday);
+  if (!enableLock) {
+    return { status: 'open', openDate, lockDate };
+  }
+  const nowStr = `${nowYMD} ${nowHM}`;
+  if (nowStr < `${openDate} ${lockTime}`) {
+    return { status: 'not_open', openDate, lockDate };
+  }
+  if (nowStr >= `${lockDate} ${lockTime}`) {
+    return { status: 'locked', openDate, lockDate };
+  }
+  return { status: 'open', openDate, lockDate };
 }
 
 export function getMonthScheduleState(
@@ -185,15 +212,19 @@ export function getMonthScheduleState(
 } {
   const lockDate = getMonthLockCutoffYMD(ym, lockWeekday);
   const openDate = getMonthLockCutoffYMD(addMonthsYM(ym, -1), lockWeekday);
+  const lastWeekLockDate = getWeekLockCutoffYMD(
+    getWeekStartFromYMD(getMonthLastDayYMD(ym)),
+    lockWeekday,
+  );
   if (!enableLock) {
     return { status: 'open', openDate, openTime: lockTime, lockDate, lockTime };
   }
   const nowStr = `${nowYMD} ${nowHM}`;
-  if (nowStr >= `${lockDate} ${lockTime}`) {
-    return { status: 'locked', openDate, openTime: lockTime, lockDate, lockTime };
-  }
   if (nowStr < `${openDate} ${lockTime}`) {
     return { status: 'not_open', openDate, openTime: lockTime, lockDate, lockTime };
+  }
+  if (nowStr >= `${lastWeekLockDate} ${lockTime}`) {
+    return { status: 'locked', openDate, openTime: lockTime, lockDate, lockTime };
   }
   return { status: 'open', openDate, openTime: lockTime, lockDate, lockTime };
 }
@@ -215,6 +246,10 @@ export function getActiveOpenMonthYM(
 
 export function getDefaultWeekForMonth(ym: string, todayYMD: string = getTaiwanTodayYMD()): string {
   if (ym === todayYMD.slice(0, 7)) {
+    const nextWeek = addDaysYMD(getWeekStartFromYMD(todayYMD), 7);
+    if (nextWeek.slice(0, 7) === ym) {
+      return nextWeek;
+    }
     return getWeekStartFromYMD(todayYMD);
   }
   return getWeekStartFromYMD(`${ym}-01`);

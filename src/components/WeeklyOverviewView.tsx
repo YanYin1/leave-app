@@ -24,13 +24,15 @@ import {
   formatWeekRangeLabel,
   getActiveOpenMonthYM,
   getDailyLimitForDate,
+  getDateScheduleState,
   getDefaultWeekForMonth,
   getMonthLockCutoffYMD,
-  getMonthScheduleState,
   getMonthWeeks,
+  getNextWeekStart,
   getTaiwanNow,
   getTaiwanYearMonth,
   getWeekDays,
+  getWeekLockCutoffYMD,
   isTodayYMD,
 } from '../utils/date.ts';
 import {
@@ -105,6 +107,8 @@ export function WeeklyOverviewView({
 
   const currentYM = getTaiwanYearMonth();
   const nextYM = addMonthsYM(currentYM, 1);
+  const nextWeekStart = getNextWeekStart();
+  const nextNextWeekStart = addDaysYMD(nextWeekStart, 7);
   const activeOpenMonth =
     activeSchedule?.activeOpenMonth ??
     schedule?.activeOpenMonth ??
@@ -116,76 +120,53 @@ export function WeeklyOverviewView({
     if (!enableLock) return 'open';
     const fromServer = activeSchedule?.dateStatuses?.[date];
     if (fromServer) return fromServer;
-    return getMonthScheduleState(
-      date.slice(0, 7),
-      lockWeekday,
-      lockTime,
-      true,
-      serverToday,
-      serverNowTime,
-    ).status;
+    return getDateScheduleState(date, lockWeekday, lockTime, true, serverToday, serverNowTime)
+      .status;
   }
 
   const weekLockSummary = useMemo(() => {
     if (!enableLock || days.length === 0) return null;
     const statuses = days.map((d) => {
-      if (!enableLock) return 'open' as MonthLockStatus;
       const fromServer = activeSchedule?.dateStatuses?.[d];
       if (fromServer) return fromServer;
-      return getMonthScheduleState(
-        d.slice(0, 7),
-        lockWeekday,
-        lockTime,
-        true,
-        serverToday,
-        serverNowTime,
-      ).status;
+      return getDateScheduleState(d, lockWeekday, lockTime, true, serverToday, serverNowTime)
+        .status;
     });
+    const weekCutoff = getWeekLockCutoffYMD(weekStart, lockWeekday);
     const months = Array.from(new Set(days.map((d) => d.slice(0, 7))));
 
-    if (months.length === 1) {
-      const ym = months[0];
-      const st = statuses[0];
-      const state = getMonthScheduleState(ym, lockWeekday, lockTime, true, serverToday, serverNowTime);
-      if (st === 'locked') {
-        return {
-          tone: 'locked' as const,
-          text: `已於 ${formatShortDate(state.lockDate)} ${lockWeekdayLabel} ${lockTime} 鎖定`,
-          allNonOpen: true,
-        };
-      }
-      if (st === 'not_open') {
-        return {
-          tone: 'not_open' as const,
-          text: `尚未開放（${formatShortDate(state.openDate)} ${lockWeekdayLabel} ${lockTime} 開放）`,
-          allNonOpen: true,
-        };
-      }
+    if (statuses.every((s) => s === 'locked')) {
+      return {
+        tone: 'locked' as const,
+        text: `已於 ${formatShortDate(weekCutoff)} ${lockWeekdayLabel} ${lockTime} 鎖定`,
+        allNonOpen: true,
+      };
+    }
+    if (statuses.every((s) => s === 'open')) {
       return {
         tone: 'open' as const,
-        text: `開放至 ${formatShortDate(state.lockDate)} ${lockWeekdayLabel} ${lockTime} 前`,
+        text: `開放至 ${formatShortDate(weekCutoff)} ${lockWeekdayLabel} ${lockTime} 前`,
         allNonOpen: false,
       };
     }
+    if (statuses.every((s) => s === 'not_open')) {
+      const openDate = getMonthLockCutoffYMD(addMonthsYM(months[months.length - 1], -1), lockWeekday);
+      return {
+        tone: 'not_open' as const,
+        text: `尚未開放（${formatShortDate(openDate)} ${lockWeekdayLabel} ${lockTime} 開放）`,
+        allNonOpen: true,
+      };
+    }
 
-    const allLocked = statuses.every((s) => s === 'locked');
-    const allOpen = statuses.every((s) => s === 'open');
-    const allNotOpen = statuses.every((s) => s === 'not_open');
-    if (allLocked) {
-      return { tone: 'locked' as const, text: '跨月週皆已鎖定', allNonOpen: true };
-    }
-    if (allOpen) {
-      return { tone: 'open' as const, text: '跨月週開放排休中', allNonOpen: false };
-    }
-    if (allNotOpen) {
-      return { tone: 'not_open' as const, text: '跨月週尚未開放', allNonOpen: true };
-    }
+    const firstYM = months[0];
+    const lastYM = months[months.length - 1];
+    const nextReleaseDate = getMonthLockCutoffYMD(firstYM, lockWeekday);
     return {
       tone: 'mixed' as const,
-      text: '跨月週（依各月倒數第二週規則）',
+      text: `${Number(firstYM.slice(5))}月開放至 ${formatShortDate(weekCutoff)} · ${Number(lastYM.slice(5))}月 ${formatShortDate(nextReleaseDate)} ${lockTime} 開放`,
       allNonOpen: false,
     };
-  }, [enableLock, days, activeSchedule, lockWeekday, lockTime, lockWeekdayLabel, serverToday, serverNowTime]);
+  }, [enableLock, days, weekStart, activeSchedule, lockWeekday, lockTime, lockWeekdayLabel, serverToday, serverNowTime]);
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, Employee>();
@@ -387,7 +368,7 @@ export function WeeklyOverviewView({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
-            {/* Month + Week Quick Navigation */}
+            {/* Week Quick Navigation (Default: 下週 / 下下週) */}
             <div className="inline-flex items-center justify-between bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
@@ -397,34 +378,28 @@ export function WeeklyOverviewView({
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <div className="flex items-center gap-1 flex-1 justify-center px-1">
+              <div className="flex items-center gap-1 flex-1 justify-center">
                 <button
                   type="button"
-                  onClick={() => handleSelectMonth(currentYM)}
-                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
-                    browsingMonth === currentYM
+                  onClick={() => onChangeWeek(nextWeekStart)}
+                  className={`min-h-[36px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    weekStart === nextWeekStart
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>本月（{formatShortMonthLabel(currentYM)}）</span>
-                  {activeOpenMonth === currentYM && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-teal-600" aria-hidden="true" />
-                  )}
+                  下週
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectMonth(nextYM)}
-                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
-                    browsingMonth === nextYM
+                  onClick={() => onChangeWeek(nextNextWeekStart)}
+                  className={`min-h-[36px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    weekStart === nextNextWeekStart
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>下個月（{formatShortMonthLabel(nextYM)}）</span>
-                  {activeOpenMonth === nextYM && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-teal-600" aria-hidden="true" />
-                  )}
+                  下下週
                 </button>
               </div>
               <button
@@ -480,29 +455,59 @@ export function WeeklyOverviewView({
           </div>
         </div>
 
-        {/* Week-of-Month Selector Strip */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-semibold text-slate-600 mr-1 whitespace-nowrap">
-            {formatShortMonthLabel(browsingMonth)}各週：
-          </span>
-          {monthWeeks.map((w) => {
-            const wEnd = addDaysYMD(w, 6);
-            const active = w === weekStart;
-            return (
-              <button
-                key={w}
-                type="button"
-                onClick={() => onChangeWeek(w)}
-                className={`min-h-[34px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-teal-700 border-teal-700 text-white font-semibold'
-                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                {formatShortDate(w)}–{formatShortDate(wEnd)}
-              </button>
-            );
-          })}
+        {/* Month Quick Switch + Week-of-Month Selector Strip */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+            <button
+              type="button"
+              onClick={() => handleSelectMonth(currentYM)}
+              className={`min-h-[30px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                browsingMonth === currentYM
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>本月（{formatShortMonthLabel(currentYM)}）</span>
+              {activeOpenMonth === currentYM && (
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-600" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectMonth(nextYM)}
+              className={`min-h-[30px] px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1 ${
+                browsingMonth === nextYM
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>下個月（{formatShortMonthLabel(nextYM)}）</span>
+              {activeOpenMonth === nextYM && (
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-600" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {monthWeeks.map((w) => {
+              const wEnd = addDaysYMD(w, 6);
+              const active = w === weekStart;
+              return (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => onChangeWeek(w)}
+                  className={`min-h-[32px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-teal-700 border-teal-700 text-white font-semibold'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {formatShortDate(w)}–{formatShortDate(wEnd)}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Notice Strip */}
@@ -516,7 +521,7 @@ export function WeeklyOverviewView({
             {currentUser.isAdmin && (
               <span className="text-xs text-slate-500">
                 {enableLock
-                  ? `管理員權限：可不受每月倒數第二週（${lockWeekdayLabel} ${lockTime}）鎖定與平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`
+                  ? `管理員權限：可不受每${lockWeekdayLabel} ${lockTime} 鎖定與平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`
                   : `管理員權限：可不受平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`}
               </span>
             )}

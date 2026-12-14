@@ -12,12 +12,14 @@ import {
   formatLockWeekdayLabel,
   formatShortDate,
   getActiveOpenMonthYM,
+  getDateScheduleState,
   getDefaultWeekForMonth,
   getMonthDays,
   getMonthScheduleState,
   getNextWeekStart,
   getTaiwanNow,
   getWeekDays,
+  getWeekLockCutoffYMD,
   getWeekStartFromYMD,
 } from '../utils/date.ts';
 
@@ -290,8 +292,8 @@ export function localFetchSchedule(target: { weekStart?: string; month?: string 
 
   const dateStatuses: Record<string, MonthLockStatus> = {};
   for (const day of days) {
-    dateStatuses[day] = getMonthScheduleState(
-      day.slice(0, 7),
+    dateStatuses[day] = getDateScheduleState(
+      day,
       lockWeekday,
       lockCutoffTime,
       enableLock,
@@ -300,6 +302,7 @@ export function localFetchSchedule(target: { weekStart?: string; month?: string 
     ).status;
   }
 
+  const weekLockCutoffDate = getWeekLockCutoffYMD(weekStart, lockWeekday);
   const isWeekLocked = enableLock && days.every((d) => dateStatuses[d] !== 'open');
   const canViewAll = user.isAdmin || db.settings.allowEmployeesViewAll;
 
@@ -343,7 +346,7 @@ export function localFetchSchedule(target: { weekStart?: string; month?: string 
     monthStatus: monthState.status,
     monthOpenDate: monthState.openDate,
     monthLockDate: monthState.lockDate,
-    lockCutoffDate: monthState.lockDate,
+    lockCutoffDate: weekLockCutoffDate,
     lockCutoffTime,
     isWeekLocked,
     dateStatuses,
@@ -368,8 +371,8 @@ export function localToggleLeave(payload: {
   const lockWeekday = db.settings.lockWeekday ?? 3;
   const lockTime = db.settings.lockTime ?? '21:30';
   const { ymd: today, hm: nowHM } = getTaiwanNow();
-  const state = getMonthScheduleState(
-    targetYM,
+  const state = getDateScheduleState(
+    payload.date,
     lockWeekday,
     lockTime,
     db.settings.enableWeeklyLock,
@@ -379,12 +382,12 @@ export function localToggleLeave(payload: {
   if (db.settings.enableWeeklyLock && !actor.isAdmin) {
     if (state.status === 'locked') {
       throw new Error(
-        `${Number(targetYM.slice(5))} 月已於 ${formatShortDate(state.lockDate)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）鎖定劃假，如需異動請洽管理員`,
+        `該週已於 ${formatShortDate(state.lockDate)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）鎖定劃假，如需異動請洽管理員`,
       );
     }
     if (state.status === 'not_open') {
       throw new Error(
-        `${Number(targetYM.slice(5))} 月尚未開放劃假，將於 ${formatShortDate(state.openDate)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）上個月鎖定後開放`,
+        `${Number(targetYM.slice(5))} 月尚未開放劃假，將於 ${formatShortDate(state.openDate)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）上個月倒數第二週鎖定後開放`,
       );
     }
   }

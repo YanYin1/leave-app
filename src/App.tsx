@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CalendarCheck, LogOut, ShieldCheck, Users } from 'lucide-react';
 import type { Employee, PublicConfigResponse, ScheduleResponse } from './types.ts';
 import {
@@ -8,7 +8,7 @@ import {
   getStoredToken,
   setStoredToken,
 } from './api/client.ts';
-import { getActiveOpenMonthYM, getDefaultWeekForMonth } from './utils/date.ts';
+import { getNextWeekStart } from './utils/date.ts';
 import { LoginScreen } from './components/LoginScreen.tsx';
 import { MyLeaveView } from './components/MyLeaveView.tsx';
 import { WeeklyOverviewView } from './components/WeeklyOverviewView.tsx';
@@ -23,11 +23,7 @@ export default function App() {
   const [publicConfig, setPublicConfig] = useState<PublicConfigResponse | null>(null);
   const [currentUser, setCurrentUser] = useState<Employee | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getActiveOpenMonthYM());
-  const [weekStart, setWeekStart] = useState<string>(() =>
-    getDefaultWeekForMonth(getActiveOpenMonthYM()),
-  );
-  const manualPeriodSelectedRef = useRef(false);
+  const [weekStart, setWeekStart] = useState<string>(() => getNextWeekStart());
   const [schedule, setSchedule] = useState<ScheduleResponse | null>(null);
   const [scheduleLoading, setScheduleLoading] = useState(false);
 
@@ -41,21 +37,12 @@ export default function App() {
   }, []);
 
   const loadSchedule = useCallback(
-    async (tab: ActiveTab, targetWeek: string, targetMonth: string) => {
+    async (targetWeek: string) => {
       if (!currentUser) return;
       setScheduleLoading(true);
       try {
-        const data = await fetchSchedule(
-          tab === 'my-leave' ? { month: targetMonth } : { weekStart: targetWeek },
-        );
+        const data = await fetchSchedule({ weekStart: targetWeek });
         setSchedule(data);
-        if (!manualPeriodSelectedRef.current && data.activeOpenMonth) {
-          manualPeriodSelectedRef.current = true;
-          if (data.activeOpenMonth !== targetMonth) {
-            setSelectedMonth(data.activeOpenMonth);
-            setWeekStart(getDefaultWeekForMonth(data.activeOpenMonth));
-          }
-        }
       } catch {
         const token = getStoredToken();
         if (!token) {
@@ -88,32 +75,17 @@ export default function App() {
   }, [loadPublicConfig]);
 
   useEffect(() => {
-    if (currentUser && activeTab !== 'team') {
-      void loadSchedule(activeTab, weekStart, selectedMonth);
+    if (currentUser) {
+      void loadSchedule(weekStart);
     }
-  }, [currentUser, activeTab, weekStart, selectedMonth, loadSchedule]);
-
-  function handleChangeMonth(nextMonth: string) {
-    manualPeriodSelectedRef.current = true;
-    setSelectedMonth(nextMonth);
-    if (weekStart.slice(0, 7) !== nextMonth) {
-      setWeekStart(getDefaultWeekForMonth(nextMonth));
-    }
-  }
-
-  function handleChangeWeek(nextWeekStart: string) {
-    manualPeriodSelectedRef.current = true;
-    setWeekStart(nextWeekStart);
-  }
+  }, [currentUser, weekStart, loadSchedule]);
 
   function handleLoginSuccess(user: Employee) {
-    manualPeriodSelectedRef.current = false;
     setCurrentUser(user);
     setActiveTab(user.isAdmin ? 'overview' : 'my-leave');
   }
 
   function handleLogout() {
-    manualPeriodSelectedRef.current = false;
     setStoredToken(null);
     setCurrentUser(null);
     setSchedule(null);
@@ -128,7 +100,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    await loadSchedule(activeTab, weekStart, selectedMonth);
+    await loadSchedule(weekStart);
   }
 
   if (booting) {
@@ -231,19 +203,19 @@ export default function App() {
             weekStart={weekStart}
             schedule={schedule}
             loading={scheduleLoading}
-            onChangeWeek={handleChangeWeek}
-            onRefresh={() => loadSchedule('overview', weekStart, selectedMonth)}
+            onChangeWeek={setWeekStart}
+            onRefresh={() => loadSchedule(weekStart)}
           />
         )}
 
         {activeTab === 'my-leave' && (
           <MyLeaveView
             currentUser={currentUser}
-            selectedMonth={selectedMonth}
+            weekStart={weekStart}
             schedule={schedule}
             loading={scheduleLoading}
-            onChangeMonth={handleChangeMonth}
-            onRefresh={() => loadSchedule('my-leave', weekStart, selectedMonth)}
+            onChangeWeek={setWeekStart}
+            onRefresh={() => loadSchedule(weekStart)}
             onGoToOverview={() => setActiveTab('overview')}
           />
         )}
