@@ -1,6 +1,7 @@
 import type {
   Employee,
   LeaveEntry,
+  MonthLockStatus,
   PublicConfigResponse,
   ScheduleResponse,
   StoreDatabase,
@@ -10,10 +11,13 @@ import {
   addDaysYMD,
   formatLockWeekdayLabel,
   formatShortDate,
+  getActiveOpenMonthYM,
+  getDefaultWeekForMonth,
+  getMonthDays,
+  getMonthScheduleState,
   getNextWeekStart,
   getTaiwanNow,
   getWeekDays,
-  getWeekLockCutoffYMD,
   getWeekStartFromYMD,
 } from '../utils/date.ts';
 
@@ -243,18 +247,60 @@ export function localFetchMe(): { user: Employee } {
   return { user: requireCurrentUser(db) };
 }
 
-export function localFetchSchedule(rawWeekStart: string): ScheduleResponse {
+export function localFetchSchedule(target: { weekStart?: string; month?: string } | string): ScheduleResponse {
   const db = readDb();
   const user = requireCurrentUser(db);
-  const weekStart = getWeekStartFromYMD(rawWeekStart);
-  const days = getWeekDays(weekStart);
   const { ymd: serverToday, hm: serverNowTime } = getTaiwanNow();
   const lockWeekday = db.settings.lockWeekday ?? 3;
   const lockCutoffTime = db.settings.lockTime ?? '21:30';
-  const lockCutoffDate = getWeekLockCutoffYMD(weekStart, lockWeekday);
-  const isWeekLocked =
-    db.settings.enableWeeklyLock &&
-    `${serverToday} ${serverNowTime}` >= `${lockCutoffDate} ${lockCutoffTime}`;
+  const enableLock = db.settings.enableWeeklyLock;
+  const activeOpenMonth = getActiveOpenMonthYM(
+    lockWeekday,
+    lockCutoffTime,
+    enableLock,
+    serverToday,
+    serverNowTime,
+  );
+
+  const reqObj = typeof target === 'string' ? { weekStart: target } : target;
+  const monthMode = Boolean(reqObj.month && /^\d{4}-\d{2}$/.test(reqObj.month));
+  const month = monthMode
+    ? reqObj.month!
+    : reqObj.weekStart
+      ? reqObj.weekStart.slice(0, 7)
+      : activeOpenMonth;
+
+  const days = monthMode
+    ? getMonthDays(month)
+    : getWeekDays(
+        reqObj.weekStart
+          ? getWeekStartFromYMD(reqObj.weekStart)
+          : getDefaultWeekForMonth(month, serverToday),
+      );
+
+  const weekStart = getWeekStartFromYMD(days[0]);
+  const monthState = getMonthScheduleState(
+    month,
+    lockWeekday,
+    lockCutoffTime,
+    enableLock,
+    serverToday,
+    serverNowTime,
+  );
+
+  const dateStatuses: Record<string, MonthLockStatus> = {};
+  for (const day of days) {
+    dateStatuses[day] = getMonthScheduleState(
+      day.slice(0, 7),
+      lockWeekday,
+      lockCutoffTime,
+      enableLock,
+      serverToday,
+      serverNowTime,
+    ).status;
+  }
+
+  const isWeekLocked = enableLock && days.every((d) => dateStatuses[d] !== 'open');
   const canViewAll = user.isAdmin || db.settings.allowEmployeesViewAll;
 
   const employees = db.employees
@@ -288,13 +334,19 @@ export function localFetchSchedule(rawWeekStart: string): ScheduleResponse {
 
   return {
     weekStart,
-    weekEnd: days[6],
+    weekEnd: days[days.length - 1],
+    month,
     days,
     serverToday,
     serverNowTime,
-    lockCutoffDate,
+    activeOpenMonth,
+    monthStatus: monthState.status,
+    monthOpenDate: monthState.openDate,
+    monthLockDate: monthState.lockDate,
+    lockCutoffDate: monthState.lockDate,
     lockCutoffTime,
     isWeekLocked,
+    dateStatuses,
     employees,
     leaves,
     settings: db.settings,
@@ -312,15 +364,29 @@ export function localToggleLeave(payload: {
   if (targetId !== actor.id && !actor.isAdmin) {
     throw new Error('一般員工僅能修改自己的排休紀錄');
   }
-  const weekStart = getWeekStartFromYMD(payload.date);
+  const targetYM = payload.date.slice(0, 7);
   const lockWeekday = db.settings.lockWeekday ?? 3;
   const lockTime = db.settings.lockTime ?? '21:30';
-  const cutoff = getWeekLockCutoffYMD(weekStart, lockWeekday);
   const { ymd: today, hm: nowHM } = getTaiwanNow();
-  if (db.settings.enableWeeklyLock && !actor.isAdmin && `${today} ${nowHM}` >= `${cutoff} ${lockTime}`) {
-    throw new Error(
-      `該週已於 ${formatShortDate(cutoff)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）鎖定劃假，如需異動請洽管理員`,
-    );
+  const state = getMonthScheduleState(
+    targetYM,
+    lockWeekday,
+    lockTime,
+    db.settings.enableWeeklyLock,
+    today,
+    nowHM,
+  );
+  if (db.settings.enableWeeklyLock && !actor.isAdmin) {
+    if (state.status === 'locked') {
+      throw new Error(
+        `${Number(targetYM.slice(5))} 月已於 ${formatShortDate(state.lockDate)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）鎖定劃假，如需異動請洽管理員`,
+      );
+    }
+    if (state.status === 'not_open') {
+      throw new Error(
+        `${Number(targetYM.slice(5))} 月尚未開放劃假，將於 ${formatShortDate(state.openDate)}（${formatLockWeekdayLabel(lockWeekday)} ${lockTime}）上個月鎖定後開放`,
+      );
+    }
   }
   const targetEmp = db.employees.find((e) => e.id === targetId && e.active);
   if (!targetEmp) throw new Error('找不到此有效員工編號');

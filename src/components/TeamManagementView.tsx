@@ -19,7 +19,14 @@ import {
   updateEmployee,
   updateSettings,
 } from '../api/client.ts';
-import { formatLockWeekdayLabel } from '../utils/date.ts';
+import {
+  addMonthsYM,
+  formatLockWeekdayLabel,
+  formatShortDate,
+  formatShortMonthLabel,
+  getMonthLockCutoffYMD,
+  getTaiwanYearMonth,
+} from '../utils/date.ts';
 
 const FIXED_WEEKDAYS = [
   { value: 1, short: '一', label: '週一' },
@@ -934,7 +941,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                     className="w-4 h-4 mt-0.5 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                   />
                   <span className="font-medium">
-                    啟用每週自動鎖定下週劃假（一般員工無法自行異動，管理員仍可調整）
+                    啟用每月倒數第二週自動鎖定（鎖定後開放下個月整個月；管理員仍可隨時調整）
                   </span>
                 </label>
 
@@ -946,7 +953,7 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                           htmlFor="lock-weekday-select"
                           className="block text-xs font-semibold text-slate-700 mb-1"
                         >
-                          鎖定星期（前一週）
+                          鎖定星期（每月倒數第二個禮拜）
                         </label>
                         <select
                           id="lock-weekday-select"
@@ -954,13 +961,13 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                           onChange={(e) => setLockWeekday(Number(e.target.value))}
                           className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-teal-700"
                         >
-                          <option value={1}>上週一</option>
-                          <option value={2}>上週二</option>
-                          <option value={3}>上週三（預設）</option>
-                          <option value={4}>上週四</option>
-                          <option value={5}>上週五</option>
-                          <option value={6}>上週六</option>
-                          <option value={7}>上週日</option>
+                          <option value={1}>週一</option>
+                          <option value={2}>週二</option>
+                          <option value={3}>週三（預設）</option>
+                          <option value={4}>週四</option>
+                          <option value={5}>週五</option>
+                          <option value={6}>週六</option>
+                          <option value={7}>週日</option>
                         </select>
                       </div>
 
@@ -981,9 +988,23 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                         />
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-600 tabular-nums">
-                      目前設定：每{formatLockWeekdayLabel(lockWeekday)} {lockTime} 後鎖定下週班表（台灣時間）
-                    </p>
+                    {(() => {
+                      const currentYM = getTaiwanYearMonth();
+                      const nextYM = addMonthsYM(currentYM, 1);
+                      const thisCutoff = getMonthLockCutoffYMD(currentYM, lockWeekday);
+                      const nextCutoff = getMonthLockCutoffYMD(nextYM, lockWeekday);
+                      return (
+                        <p className="text-[11px] text-slate-600 tabular-nums leading-relaxed">
+                          目前設定：每月倒數第二個禮拜的{formatLockWeekdayLabel(lockWeekday)} {lockTime}{' '}
+                          鎖定當月並開放下個月整個月（台灣時間）。
+                          <br />
+                          範例：{formatShortMonthLabel(currentYM)}於 {formatShortDate(thisCutoff)}{' '}
+                          {lockTime} 鎖定並開放 {formatShortMonthLabel(nextYM)} 整月；
+                          {formatShortMonthLabel(nextYM)}於 {formatShortDate(nextCutoff)} {lockTime}{' '}
+                          鎖定。
+                        </p>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

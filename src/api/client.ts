@@ -147,10 +147,18 @@ export async function fetchMe(): Promise<{ user: Employee }> {
   );
 }
 
-export async function fetchSchedule(weekStart: string): Promise<ScheduleResponse> {
+export async function fetchSchedule(
+  target: { weekStart?: string; month?: string } | string,
+): Promise<ScheduleResponse> {
+  const params =
+    typeof target === 'string'
+      ? `weekStart=${encodeURIComponent(target)}`
+      : target.month
+        ? `month=${encodeURIComponent(target.month)}`
+        : `weekStart=${encodeURIComponent(target.weekStart ?? '')}`;
   return withFallback(
-    () => request<ScheduleResponse>(`/api/schedule?weekStart=${encodeURIComponent(weekStart)}`),
-    () => localFetchSchedule(weekStart),
+    () => request<ScheduleResponse>(`/api/schedule?${params}`),
+    () => localFetchSchedule(target),
   );
 }
 

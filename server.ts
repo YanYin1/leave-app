@@ -11,7 +11,7 @@ import {
   readStore,
   sanitizeFixedWeekdays,
 } from './server/store.ts';
-import type { Employee, LeaveEntry } from './src/types.ts';
+import type { Employee, LeaveEntry, MonthLockStatus } from './src/types.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const WEEKDAY_LABELS = ['週一', '週二', '週三', '週四', '週五', '週六', '週日'];
@@ -60,9 +60,72 @@ function getIsoWeekdayFromYMD(ymd: string): number {
   return day === 0 ? 7 : day;
 }
 
-function getLockCutoffYMD(weekStartYMD: string, lockWeekday = 3): string {
+function isValidYM(ym: unknown): ym is string {
+  return typeof ym === 'string' && /^\d{4}-\d{2}$/.test(ym);
+}
+
+function addMonthsYM(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function getMonthDaysUTC(ym: string): string[] {
+  const [y, m] = ym.split('-').map(Number);
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({ length: count }, (_, idx) => `${ym}-${String(idx + 1).padStart(2, '0')}`);
+}
+
+function getMonthLockCutoffYMD(ym: string, lockWeekday = 3): string {
+  const [y, m] = ym.split('-').map(Number);
+  const lastDayDt = new Date(Date.UTC(y, m, 0));
+  const lastDayYMD = `${lastDayDt.getUTCFullYear()}-${String(lastDayDt.getUTCMonth() + 1).padStart(2, '0')}-${String(lastDayDt.getUTCDate()).padStart(2, '0')}`;
+  const lastWeekMon = getMondayFromYMD(lastDayYMD);
+  const secondLastWeekMon = addDaysYMD(lastWeekMon, -7);
   const clamped = Math.max(1, Math.min(7, Math.floor(lockWeekday || 3)));
-  return addDaysYMD(weekStartYMD, clamped - 8);
+  return addDaysYMD(secondLastWeekMon, clamped - 1);
+}
+
+function getMonthScheduleState(
+  ym: string,
+  lockWeekday: number,
+  lockTime: string,
+  enableLock: boolean,
+  serverToday: string,
+  serverNowTime: string,
+): {
+  status: MonthLockStatus;
+  openDate: string;
+  lockDate: string;
+} {
+  const lockDate = getMonthLockCutoffYMD(ym, lockWeekday);
+  const openDate = getMonthLockCutoffYMD(addMonthsYM(ym, -1), lockWeekday);
+  if (!enableLock) {
+    return { status: 'open', openDate, lockDate };
+  }
+  const nowStr = `${serverToday} ${serverNowTime}`;
+  if (nowStr >= `${lockDate} ${lockTime}`) {
+    return { status: 'locked', openDate, lockDate };
+  }
+  if (nowStr < `${openDate} ${lockTime}`) {
+    return { status: 'not_open', openDate, lockDate };
+  }
+  return { status: 'open', openDate, lockDate };
+}
+
+function getActiveOpenMonthYM(
+  lockWeekday: number,
+  lockTime: string,
+  enableLock: boolean,
+  serverToday: string,
+  serverNowTime: string,
+): string {
+  const currentYM = serverToday.slice(0, 7);
+  if (!enableLock) return currentYM;
+  const currentCutoff = getMonthLockCutoffYMD(currentYM, lockWeekday);
+  return `${serverToday} ${serverNowTime}` >= `${currentCutoff} ${lockTime}`
+    ? addMonthsYM(currentYM, 1)
+    : currentYM;
 }
 
 function formatWeekdayLabel(lockWeekday = 3): string {
@@ -230,21 +293,65 @@ async function startServer(): Promise<void> {
 
   app.get('/api/schedule', requireAuth, async (req: AuthenticatedRequest, res) => {
     const user = req.currentUser!;
+    const rawMonth = req.query.month;
     const rawWeekStart = req.query.weekStart;
     const { ymd: serverToday, hm: serverNowTime } = getTaiwanNow();
-    const weekStart = isValidYMD(rawWeekStart)
-      ? getMondayFromYMD(rawWeekStart)
-      : addDaysYMD(getMondayFromYMD(serverToday), 7);
-    const days = Array.from({ length: 7 }, (_, i) => addDaysYMD(weekStart, i));
-    const weekEnd = days[6];
 
     const db = await readStore();
     const lockWeekday = db.settings.lockWeekday ?? 3;
     const lockCutoffTime = db.settings.lockTime ?? '21:30';
-    const lockCutoffDate = getLockCutoffYMD(weekStart, lockWeekday);
-    const isWeekLocked =
-      db.settings.enableWeeklyLock &&
-      `${serverToday} ${serverNowTime}` >= `${lockCutoffDate} ${lockCutoffTime}`;
+    const enableLock = db.settings.enableWeeklyLock;
+    const activeOpenMonth = getActiveOpenMonthYM(
+      lockWeekday,
+      lockCutoffTime,
+      enableLock,
+      serverToday,
+      serverNowTime,
+    );
+
+    const monthMode = isValidYM(rawMonth);
+    const month = monthMode
+      ? rawMonth
+      : isValidYMD(rawWeekStart)
+        ? rawWeekStart.slice(0, 7)
+        : activeOpenMonth;
+
+    const days = monthMode
+      ? getMonthDaysUTC(month)
+      : (() => {
+          const ws = isValidYMD(rawWeekStart)
+            ? getMondayFromYMD(rawWeekStart)
+            : month === serverToday.slice(0, 7)
+              ? getMondayFromYMD(serverToday)
+              : getMondayFromYMD(`${month}-01`);
+          return Array.from({ length: 7 }, (_, i) => addDaysYMD(ws, i));
+        })();
+
+    const weekStart = getMondayFromYMD(days[0]);
+    const weekEnd = days[days.length - 1];
+
+    const monthState = getMonthScheduleState(
+      month,
+      lockWeekday,
+      lockCutoffTime,
+      enableLock,
+      serverToday,
+      serverNowTime,
+    );
+
+    const dateStatuses: Record<string, MonthLockStatus> = {};
+    for (const day of days) {
+      dateStatuses[day] = getMonthScheduleState(
+        day.slice(0, 7),
+        lockWeekday,
+        lockCutoffTime,
+        enableLock,
+        serverToday,
+        serverNowTime,
+      ).status;
+    }
+
+    const isWeekLocked = enableLock && days.every((d) => dateStatuses[d] !== 'open');
     const canViewAll = user.isAdmin || db.settings.allowEmployeesViewAll;
 
     const activeEmployees = db.employees
@@ -283,19 +390,25 @@ async function startServer(): Promise<void> {
     res.json({
       weekStart,
       weekEnd,
+      month,
       days,
       serverToday,
       serverNowTime,
-      lockCutoffDate,
+      activeOpenMonth,
+      monthStatus: monthState.status,
+      monthOpenDate: monthState.openDate,
+      monthLockDate: monthState.lockDate,
+      lockCutoffDate: monthState.lockDate,
       lockCutoffTime,
       isWeekLocked,
+      dateStatuses,
       employees: activeEmployees,
       leaves,
       settings: db.settings,
     });
   });
 
-  // Toggle off-day (排休) with configurable weekday+time lock & combined daily cap
+  // Toggle off-day (排休) with monthly second-to-last week lock & next-month open window
   app.post('/api/leaves/toggle', requireAuth, async (req: AuthenticatedRequest, res) => {
     const actor = req.currentUser!;
     const { date, employeeId: targetRaw, mode } = req.body ?? {};
@@ -311,23 +424,33 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const targetWeekStart = getMondayFromYMD(date);
+    const targetYM = date.slice(0, 7);
     const { ymd: serverToday, hm: serverNowTime } = getTaiwanNow();
 
     try {
       const outcome = await mutateStore((db) => {
         const lockWeekday = db.settings.lockWeekday ?? 3;
         const lockTime = db.settings.lockTime ?? '21:30';
-        const lockCutoffDate = getLockCutoffYMD(targetWeekStart, lockWeekday);
+        const state = getMonthScheduleState(
+          targetYM,
+          lockWeekday,
+          lockTime,
+          db.settings.enableWeeklyLock,
+          serverToday,
+          serverNowTime,
+        );
 
-        if (
-          db.settings.enableWeeklyLock &&
-          !actor.isAdmin &&
-          `${serverToday} ${serverNowTime}` >= `${lockCutoffDate} ${lockTime}`
-        ) {
-          throw new Error(
-            `LOCKED:該週已於 ${formatShortMMDD(lockCutoffDate)}（${formatWeekdayLabel(lockWeekday)} ${lockTime}）鎖定劃假，如需異動請洽管理員`,
-          );
+        if (db.settings.enableWeeklyLock && !actor.isAdmin) {
+          if (state.status === 'locked') {
+            throw new Error(
+              `LOCKED:${Number(targetYM.slice(5))} 月已於 ${formatShortMMDD(state.lockDate)}（${formatWeekdayLabel(lockWeekday)} ${lockTime}）鎖定劃假，如需異動請洽管理員`,
+            );
+          }
+          if (state.status === 'not_open') {
+            throw new Error(
+              `LOCKED:${Number(targetYM.slice(5))} 月尚未開放劃假，將於 ${formatShortMMDD(state.openDate)}（${formatWeekdayLabel(lockWeekday)} ${lockTime}）上個月鎖定後開放`,
+            );
+          }
         }
 
         const targetEmp = db.employees.find((e) => e.id === targetId && e.active);

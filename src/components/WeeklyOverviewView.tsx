@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarDays,
@@ -13,16 +13,24 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import type { Employee, LeaveEntry, ScheduleResponse } from '../types.ts';
+import type { Employee, LeaveEntry, MonthLockStatus, ScheduleResponse } from '../types.ts';
 import {
   addDaysYMD,
+  addMonthsYM,
   formatLockWeekdayLabel,
   formatShortDate,
+  formatShortMonthLabel,
   formatWeekdayLabel,
   formatWeekRangeLabel,
+  getActiveOpenMonthYM,
   getDailyLimitForDate,
-  getWeekLockCutoffYMD,
-  getWeekStart,
+  getDefaultWeekForMonth,
+  getMonthLockCutoffYMD,
+  getMonthScheduleState,
+  getMonthWeeks,
+  getTaiwanNow,
+  getTaiwanYearMonth,
+  getWeekDays,
   isTodayYMD,
 } from '../utils/date.ts';
 import {
@@ -51,6 +59,9 @@ export function WeeklyOverviewView({
   onRefresh,
 }: WeeklyOverviewViewProps) {
   const [viewMode, setViewMode] = useState<OverviewMode>('daily-board');
+  const [browsingMonth, setBrowsingMonth] = useState<string>(() =>
+    addDaysYMD(weekStart, 3).slice(0, 7),
+  );
   const [exportingImage, setExportingImage] = useState(false);
   const [exportedImage, setExportedImage] = useState<ExportedScheduleImage | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -58,20 +69,123 @@ export function WeeklyOverviewView({
   const [adminAddDay, setAdminAddDay] = useState<string | null>(null);
   const [adminSelectedEmpId, setAdminSelectedEmpId] = useState<string>('');
 
-  const days = useMemo(() => schedule?.days ?? [], [schedule]);
-  const allEmployees = useMemo(() => schedule?.employees ?? [], [schedule]);
-  const leaves = useMemo(() => schedule?.leaves ?? [], [schedule]);
-  const settings = schedule?.settings;
+  useEffect(() => {
+    const weeksInBrowsing = getMonthWeeks(browsingMonth);
+    if (!weeksInBrowsing.includes(weekStart)) {
+      setBrowsingMonth(addDaysYMD(weekStart, 3).slice(0, 7));
+    }
+  }, [weekStart, browsingMonth]);
+
+  const activeSchedule =
+    schedule && schedule.days.length === 7 && schedule.weekStart === weekStart ? schedule : null;
+
+  const days = useMemo(
+    () => activeSchedule?.days ?? getWeekDays(weekStart),
+    [activeSchedule, weekStart],
+  );
+  const allEmployees = useMemo(
+    () => activeSchedule?.employees ?? schedule?.employees ?? [],
+    [activeSchedule, schedule],
+  );
+  const leaves = useMemo(() => activeSchedule?.leaves ?? [], [activeSchedule]);
+  const settings = activeSchedule?.settings ?? schedule?.settings;
 
   const lockWeekday = settings?.lockWeekday ?? 3;
-  const lockTime = schedule?.lockCutoffTime ?? settings?.lockTime ?? '21:30';
+  const lockTime = activeSchedule?.lockCutoffTime ?? settings?.lockTime ?? '21:30';
+  const enableLock = settings?.enableWeeklyLock ?? true;
   const lockWeekdayLabel = formatLockWeekdayLabel(lockWeekday);
-  const isWeekLocked = schedule?.isWeekLocked ?? false;
-  const lockCutoffDate =
-    schedule?.lockCutoffDate ?? getWeekLockCutoffYMD(weekStart, lockWeekday);
+
+  const taiwanNow = getTaiwanNow();
+  const serverToday = activeSchedule?.serverToday ?? schedule?.serverToday ?? taiwanNow.ymd;
+  const serverNowTime = activeSchedule?.serverNowTime ?? schedule?.serverNowTime ?? taiwanNow.hm;
+
   const dailyMaxLeave = settings?.dailyMaxLeave ?? 2;
   const weekendMaxLeave = settings?.weekendMaxLeave ?? 1;
   const hasDailyQuotaRule = dailyMaxLeave > 0 || weekendMaxLeave > 0;
+
+  const currentYM = getTaiwanYearMonth();
+  const nextYM = addMonthsYM(currentYM, 1);
+  const activeOpenMonth =
+    activeSchedule?.activeOpenMonth ??
+    schedule?.activeOpenMonth ??
+    getActiveOpenMonthYM(lockWeekday, lockTime, enableLock, serverToday, serverNowTime);
+
+  const monthWeeks = useMemo(() => getMonthWeeks(browsingMonth), [browsingMonth]);
+
+  function getDateStatus(date: string): MonthLockStatus {
+    if (!enableLock) return 'open';
+    const fromServer = activeSchedule?.dateStatuses?.[date];
+    if (fromServer) return fromServer;
+    return getMonthScheduleState(
+      date.slice(0, 7),
+      lockWeekday,
+      lockTime,
+      true,
+      serverToday,
+      serverNowTime,
+    ).status;
+  }
+
+  const weekLockSummary = useMemo(() => {
+    if (!enableLock || days.length === 0) return null;
+    const statuses = days.map((d) => {
+      if (!enableLock) return 'open' as MonthLockStatus;
+      const fromServer = activeSchedule?.dateStatuses?.[d];
+      if (fromServer) return fromServer;
+      return getMonthScheduleState(
+        d.slice(0, 7),
+        lockWeekday,
+        lockTime,
+        true,
+        serverToday,
+        serverNowTime,
+      ).status;
+    });
+    const months = Array.from(new Set(days.map((d) => d.slice(0, 7))));
+
+    if (months.length === 1) {
+      const ym = months[0];
+      const st = statuses[0];
+      const state = getMonthScheduleState(ym, lockWeekday, lockTime, true, serverToday, serverNowTime);
+      if (st === 'locked') {
+        return {
+          tone: 'locked' as const,
+          text: `已於 ${formatShortDate(state.lockDate)} ${lockWeekdayLabel} ${lockTime} 鎖定`,
+          allNonOpen: true,
+        };
+      }
+      if (st === 'not_open') {
+        return {
+          tone: 'not_open' as const,
+          text: `尚未開放（${formatShortDate(state.openDate)} ${lockWeekdayLabel} ${lockTime} 開放）`,
+          allNonOpen: true,
+        };
+      }
+      return {
+        tone: 'open' as const,
+        text: `開放至 ${formatShortDate(state.lockDate)} ${lockWeekdayLabel} ${lockTime} 前`,
+        allNonOpen: false,
+      };
+    }
+
+    const allLocked = statuses.every((s) => s === 'locked');
+    const allOpen = statuses.every((s) => s === 'open');
+    const allNotOpen = statuses.every((s) => s === 'not_open');
+    if (allLocked) {
+      return { tone: 'locked' as const, text: '跨月週皆已鎖定', allNonOpen: true };
+    }
+    if (allOpen) {
+      return { tone: 'open' as const, text: '跨月週開放排休中', allNonOpen: false };
+    }
+    if (allNotOpen) {
+      return { tone: 'not_open' as const, text: '跨月週尚未開放', allNonOpen: true };
+    }
+    return {
+      tone: 'mixed' as const,
+      text: '跨月週（依各月倒數第二週規則）',
+      allNonOpen: false,
+    };
+  }, [enableLock, days, activeSchedule, lockWeekday, lockTime, lockWeekdayLabel, serverToday, serverNowTime]);
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, Employee>();
@@ -130,9 +244,6 @@ export function WeeklyOverviewView({
     return count;
   }, [leavesByDate]);
 
-  const thisWeekStart = getWeekStart();
-  const nextWeekStart = addDaysYMD(thisWeekStart, 7);
-  const nextNextWeekStart = addDaysYMD(thisWeekStart, 14);
   const warningThreshold = settings?.maxDailyLeaveWarning ?? 3;
 
   function triggerImageDownload(dataUrl: string, filename: string) {
@@ -149,12 +260,6 @@ export function WeeklyOverviewView({
     setExportingImage(true);
     setErrorMsg(null);
     try {
-      const lockStatusText = settings?.enableWeeklyLock
-        ? isWeekLocked
-          ? `已於 ${formatShortDate(lockCutoffDate)} ${lockWeekdayLabel} ${lockTime} 鎖定`
-          : `開放至 ${formatShortDate(lockCutoffDate)} ${lockWeekdayLabel} ${lockTime} 前`
-        : undefined;
-
       const result = await generateScheduleImage({
         storeName: settings?.storeName ?? '門市',
         weekStart,
@@ -164,8 +269,8 @@ export function WeeklyOverviewView({
         totalLeavesThisWeek,
         dailyMaxLeave,
         weekendMaxLeave,
-        isWeekLocked,
-        lockStatusText,
+        isWeekLocked: weekLockSummary?.allNonOpen ?? false,
+        lockStatusText: weekLockSummary?.text,
       });
 
       setExportedImage(result);
@@ -222,6 +327,17 @@ export function WeeklyOverviewView({
     setAdminSelectedEmpId('');
   }
 
+  function handleSelectMonth(ym: string) {
+    setBrowsingMonth(ym);
+    onChangeWeek(getDefaultWeekForMonth(ym));
+  }
+
+  function handleStepWeek(deltaDays: number) {
+    const nextW = addDaysYMD(weekStart, deltaDays);
+    setBrowsingMonth(addDaysYMD(nextW, 3).slice(0, 7));
+    onChangeWeek(nextW);
+  }
+
   const canSeeOthers = currentUser.isAdmin || (settings?.allowEmployeesViewAll ?? true);
 
   return (
@@ -232,18 +348,20 @@ export function WeeklyOverviewView({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg sm:text-xl font-bold text-slate-900">該週劃假總覽</h2>
-              {settings?.enableWeeklyLock && (
+              {weekLockSummary && (
                 <span
                   className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md ${
-                    isWeekLocked
+                    weekLockSummary.tone === 'locked'
                       ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                      : 'bg-teal-50 text-teal-800 border border-teal-200'
+                      : weekLockSummary.tone === 'open'
+                        ? 'bg-teal-50 text-teal-800 border border-teal-200'
+                        : 'bg-slate-100 text-slate-700 border border-slate-200'
                   }`}
                 >
-                  {isWeekLocked && <Lock className="w-3 h-3" />}
-                  {isWeekLocked
-                    ? `已於 ${formatShortDate(lockCutoffDate)} ${lockWeekdayLabel} ${lockTime} 鎖定`
-                    : `開放至 ${formatShortDate(lockCutoffDate)} ${lockWeekdayLabel} ${lockTime} 前`}
+                  {(weekLockSummary.tone === 'locked' || weekLockSummary.tone === 'not_open') && (
+                    <Lock className="w-3 h-3" />
+                  )}
+                  {weekLockSummary.text}
                 </span>
               )}
             </div>
@@ -269,43 +387,49 @@ export function WeeklyOverviewView({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
-            {/* Week Navigation */}
+            {/* Month + Week Quick Navigation */}
             <div className="inline-flex items-center justify-between bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
-                onClick={() => onChangeWeek(addDaysYMD(weekStart, -7))}
+                onClick={() => handleStepWeek(-7)}
                 className="min-w-[40px] min-h-[38px] flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white rounded-lg transition-colors cursor-pointer"
                 aria-label="上一週"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <div className="flex items-center gap-1 flex-1 justify-center">
+              <div className="flex items-center gap-1 flex-1 justify-center px-1">
                 <button
                   type="button"
-                  onClick={() => onChangeWeek(nextWeekStart)}
-                  className={`min-h-[36px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    weekStart === nextWeekStart
+                  onClick={() => handleSelectMonth(currentYM)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    browsingMonth === currentYM
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  下週
+                  <span>本月（{formatShortMonthLabel(currentYM)}）</span>
+                  {activeOpenMonth === currentYM && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-600" aria-hidden="true" />
+                  )}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeWeek(nextNextWeekStart)}
-                  className={`min-h-[36px] px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    weekStart === nextNextWeekStart
+                  onClick={() => handleSelectMonth(nextYM)}
+                  className={`min-h-[36px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                    browsingMonth === nextYM
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  下下週
+                  <span>下個月（{formatShortMonthLabel(nextYM)}）</span>
+                  {activeOpenMonth === nextYM && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-600" aria-hidden="true" />
+                  )}
                 </button>
               </div>
               <button
                 type="button"
-                onClick={() => onChangeWeek(addDaysYMD(weekStart, 7))}
+                onClick={() => handleStepWeek(7)}
                 className="min-w-[40px] min-h-[38px] flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white rounded-lg transition-colors cursor-pointer"
                 aria-label="下一週"
               >
@@ -356,9 +480,34 @@ export function WeeklyOverviewView({
           </div>
         </div>
 
+        {/* Week-of-Month Selector Strip */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-slate-600 mr-1 whitespace-nowrap">
+            {formatShortMonthLabel(browsingMonth)}各週：
+          </span>
+          {monthWeeks.map((w) => {
+            const wEnd = addDaysYMD(w, 6);
+            const active = w === weekStart;
+            return (
+              <button
+                key={w}
+                type="button"
+                onClick={() => onChangeWeek(w)}
+                className={`min-h-[34px] px-2.5 py-1 text-xs font-mono tabular-nums rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-teal-700 border-teal-700 text-white font-semibold'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {formatShortDate(w)}–{formatShortDate(wEnd)}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Notice Strip */}
         {(currentUser.isAdmin || !canSeeOthers) && (
-          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+          <div className="pt-2.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             {!canSeeOthers && (
               <span className="text-xs text-amber-700">
                 目前門市設定僅顯示您個人的排休紀錄
@@ -366,8 +515,8 @@ export function WeeklyOverviewView({
             )}
             {currentUser.isAdmin && (
               <span className="text-xs text-slate-500">
-                {settings?.enableWeeklyLock
-                  ? `管理員權限：可不受${lockWeekdayLabel} ${lockTime} 鎖定與平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`
+                {enableLock
+                  ? `管理員權限：可不受每月倒數第二週（${lockWeekdayLabel} ${lockTime}）鎖定與平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`
                   : `管理員權限：可不受平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`}
               </span>
             )}
@@ -382,7 +531,7 @@ export function WeeklyOverviewView({
       )}
 
       {/* Main Content */}
-      {loading && !schedule ? (
+      {loading && !activeSchedule ? (
         <div className="h-72 bg-white border border-slate-200 rounded-2xl animate-pulse" />
       ) : viewMode === 'daily-board' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
@@ -397,6 +546,7 @@ export function WeeklyOverviewView({
             const notOffEmployees = allEmployees.filter(
               (emp) => !leaveLookup.has(`${emp.id}_${date}`),
             );
+            const dateStatus = getDateStatus(date);
 
             const isFull = dayLimit > 0 && quotaCount >= dayLimit;
             const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
@@ -463,7 +613,8 @@ export function WeeklyOverviewView({
                       items.map(({ employee, entry }) => {
                         const canEdit =
                           !entry.isFixed &&
-                          (currentUser.isAdmin || (!isWeekLocked && employee.id === currentUser.id));
+                          (currentUser.isAdmin ||
+                            (dateStatus === 'open' && employee.id === currentUser.id));
                         const key = `${employee.id}_${date}`;
                         return (
                           <div
@@ -507,7 +658,7 @@ export function WeeklyOverviewView({
                   </div>
                 </div>
 
-                {/* Admin Quick Add for This Day (can add 3rd+ employee) */}
+                {/* Admin Quick Add for This Day */}
                 {currentUser.isAdmin && notOffEmployees.length > 0 && (
                   <div className="mt-3 pt-3 border-t border-slate-100">
                     {adminAddDay === date ? (
@@ -635,8 +786,6 @@ export function WeeklyOverviewView({
                       if (leaveLookup.has(`${emp.id}_${d}`)) weekCount += 1;
                     }
                     const overLimit = emp.weeklyLeaveLimit > 0 && weekCount > emp.weeklyLeaveLimit;
-                    const canEditRow =
-                      currentUser.isAdmin || (!isWeekLocked && emp.id === currentUser.id);
 
                     return (
                       <tr key={emp.id} className="hover:bg-slate-50/60 transition-colors">
@@ -662,12 +811,16 @@ export function WeeklyOverviewView({
                           const isBusy = busyKey === cellKey;
                           const quotaCount = quotaLeavesCountByDate.get(date) ?? 0;
                           const dayLimit = getDailyLimitForDate(date, dailyMaxLeave, weekendMaxLeave);
+                          const dateStatus = getDateStatus(date);
+                          const canEditCell =
+                            currentUser.isAdmin ||
+                            (dateStatus === 'open' && emp.id === currentUser.id);
                           const blockedByFull =
                             !currentUser.isAdmin &&
                             !entry &&
                             dayLimit > 0 &&
                             quotaCount >= dayLimit;
-                          const cellEnabled = canEditRow && !blockedByFull && !entry?.isFixed;
+                          const cellEnabled = canEditCell && !blockedByFull && !entry?.isFixed;
 
                           return (
                             <td
@@ -691,7 +844,9 @@ export function WeeklyOverviewView({
                                         : `點擊為 ${emp.name} 劃定排休`
                                       : entry
                                         ? '排休'
-                                        : '出勤'
+                                        : dateStatus === 'not_open'
+                                          ? '該月份尚未開放劃假'
+                                          : '出勤'
                                 }
                                 className={`w-full min-h-[44px] px-2 py-1.5 rounded-xl text-xs transition-colors flex items-center justify-center ${
                                   entry

@@ -37,15 +37,23 @@ export interface StoreDatabase {
   leaves: LeaveEntry[];
 }
 
+export type MonthLockStatus = 'locked' | 'open' | 'not_open';
+
 export interface ScheduleResponse {
   weekStart: string;
   weekEnd: string;
+  month: string; // YYYY-MM
   days: string[];
   serverToday: string;
   serverNowTime: string;
+  activeOpenMonth: string; // YYYY-MM currently open for employee self-booking
+  monthStatus: MonthLockStatus;
+  monthOpenDate: string;
+  monthLockDate: string;
   lockCutoffDate: string;
   lockCutoffTime: string;
   isWeekLocked: boolean;
+  dateStatuses: Record<string, MonthLockStatus>;
   employees: Employee[];
   leaves: LeaveEntry[];
   settings: StoreSettings;
