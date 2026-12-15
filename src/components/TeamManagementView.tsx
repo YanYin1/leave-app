@@ -882,13 +882,14 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                   onChange={(e) => setDailyMaxLeaveInput(Number(e.target.value))}
                   className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-teal-700"
                 >
-                  <option value={0}>不限人數</option>
+                  <option value={0}>0 位（不開放一般員工劃休）</option>
                   <option value={1}>每日最多 1 位</option>
                   <option value={2}>每日最多 2 位（預設）</option>
                   <option value={3}>每日最多 3 位</option>
                   <option value={4}>每日最多 4 位</option>
                   <option value={5}>每日最多 5 位</option>
                   <option value={6}>每日最多 6 位</option>
+                  <option value={-1}>不限人數</option>
                 </select>
               </div>
 
@@ -902,17 +903,18 @@ export function TeamManagementView({ currentUser, onRosterUpdated }: TeamManagem
                   onChange={(e) => setWeekendMaxLeaveInput(Number(e.target.value))}
                   className="w-full min-h-[44px] px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:border-teal-700"
                 >
-                  <option value={0}>不限人數</option>
+                  <option value={0}>0 位（不開放一般員工劃休）</option>
                   <option value={1}>每日最多 1 位（預設）</option>
                   <option value={2}>每日最多 2 位</option>
                   <option value={3}>每日最多 3 位</option>
                   <option value={4}>每日最多 4 位</option>
                   <option value={5}>每日最多 5 位</option>
                   <option value={6}>每日最多 6 位</option>
+                  <option value={-1}>不限人數</option>
                 </select>
               </div>
               <p className="sm:col-span-2 text-[11px] text-slate-500 leading-relaxed">
-                一般員工（含正職、工讀生、計時員）當日合計滿額後即無法點選（每週固定休假不佔名額）；僅管理員可於總覽頁面手動加劃超過上限的人員。
+                一般員工（含正職、工讀生、計時員）當日合計滿額或上限設為 0 位時即無法點選（每週固定休假不佔名額）；僅管理員可於總覽頁面手動加劃超過上限的人員。
               </p>
             </div>
 

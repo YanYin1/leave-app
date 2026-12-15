@@ -103,7 +103,7 @@ export function WeeklyOverviewView({
 
   const dailyMaxLeave = settings?.dailyMaxLeave ?? 2;
   const weekendMaxLeave = settings?.weekendMaxLeave ?? 1;
-  const hasDailyQuotaRule = dailyMaxLeave > 0 || weekendMaxLeave > 0;
+  const hasDailyQuotaRule = dailyMaxLeave >= 0 || weekendMaxLeave >= 0;
 
   const currentYM = getTaiwanYearMonth();
   const nextYM = addMonthsYM(currentYM, 1);
@@ -359,8 +359,8 @@ export function WeeklyOverviewView({
                 <>
                   <span aria-hidden="true">·</span>
                   <span>
-                    平日上限：{dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'} ／ 六日上限：
-                    {weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}（固休不佔名額）
+                    平日上限：{dailyMaxLeave < 0 ? '不限' : dailyMaxLeave === 0 ? '0 位（不開放）' : `${dailyMaxLeave} 位`} ／ 六日上限：
+                    {weekendMaxLeave < 0 ? '不限' : weekendMaxLeave === 0 ? '0 位（不開放）' : `${weekendMaxLeave} 位`}（固休不佔名額）
                   </span>
                 </>
               )}
@@ -521,8 +521,8 @@ export function WeeklyOverviewView({
             {currentUser.isAdmin && (
               <span className="text-xs text-slate-500">
                 {enableLock
-                  ? `管理員權限：可不受每${lockWeekdayLabel} ${lockTime} 鎖定與平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`
-                  : `管理員權限：可不受平日 ${dailyMaxLeave > 0 ? `${dailyMaxLeave} 位` : '不限'}／六日 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}上限限制，手動加劃排休人員`}
+                  ? `管理員權限：可不受每${lockWeekdayLabel} ${lockTime} 鎖定與平日 ${dailyMaxLeave < 0 ? '不限' : `${dailyMaxLeave} 位`}／六日 ${weekendMaxLeave < 0 ? '不限' : `${weekendMaxLeave} 位`}上限限制，手動加劃排休人員`
+                  : `管理員權限：可不受平日 ${dailyMaxLeave < 0 ? '不限' : `${dailyMaxLeave} 位`}／六日 ${weekendMaxLeave < 0 ? '不限' : `${weekendMaxLeave} 位`}上限限制，手動加劃排休人員`}
               </span>
             )}
           </div>
@@ -553,8 +553,10 @@ export function WeeklyOverviewView({
             );
             const dateStatus = getDateStatus(date);
 
+            const isClosed = dayLimit === 0;
             const isFull = dayLimit > 0 && quotaCount >= dayLimit;
-            const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
+            const isUnavailable = dayLimit >= 0 && quotaCount >= dayLimit;
+            const isOverCap = dayLimit >= 0 && quotaCount > dayLimit;
 
             return (
               <div
@@ -584,12 +586,12 @@ export function WeeklyOverviewView({
                     </div>
 
                     {/* Combined Store Daily Quota (excluding fixed off-days) */}
-                    {canSeeOthers && dayLimit > 0 && (
+                    {canSeeOthers && dayLimit >= 0 && (
                       <div
                         className={`mt-2 flex items-center justify-between text-xs font-mono tabular-nums px-2 py-1 rounded-lg ${
                           isOverCap
                             ? 'bg-red-50 text-red-700 font-semibold'
-                            : isFull
+                            : isClosed || isFull
                               ? 'bg-amber-50 text-amber-800 font-semibold'
                               : 'bg-slate-50 text-slate-600'
                         }`}
@@ -597,7 +599,7 @@ export function WeeklyOverviewView({
                         <span className="font-sans">名額</span>
                         <span>
                           {quotaCount}/{dayLimit}
-                          {isOverCap ? ' 管理員加開' : isFull ? ' 已滿' : ''}
+                          {isOverCap ? ' 管理員加開' : isClosed ? ' 不開放' : isFull ? ' 已滿' : ''}
                         </span>
                       </div>
                     )}
@@ -709,14 +711,14 @@ export function WeeklyOverviewView({
                           setAdminSelectedEmpId(notOffEmployees[0]?.id ?? '');
                         }}
                         className={`w-full min-h-[40px] py-1.5 px-2 text-xs font-medium rounded-xl border border-dashed flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                          isFull
+                          isUnavailable
                             ? 'text-amber-800 border-amber-300 bg-amber-50/50 hover:bg-amber-50'
                             : 'text-slate-600 border-slate-200 hover:text-teal-800 hover:bg-teal-50/70'
                         }`}
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>
-                          {isFull ? `加劃第 ${quotaCount + 1} 位名額` : '代劃排休'}
+                          {isUnavailable ? `加劃第 ${quotaCount + 1} 位名額` : '代劃排休'}
                         </span>
                       </button>
                     )}
@@ -741,8 +743,9 @@ export function WeeklyOverviewView({
                     const allDayCount = totalLeavesCountByDate.get(date) ?? 0;
                     const quotaCount = quotaLeavesCountByDate.get(date) ?? 0;
                     const dayLimit = getDailyLimitForDate(date, dailyMaxLeave, weekendMaxLeave);
+                    const isClosed = dayLimit === 0;
                     const isFull = dayLimit > 0 && quotaCount >= dayLimit;
-                    const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
+                    const isOverCap = dayLimit >= 0 && quotaCount > dayLimit;
                     return (
                       <th
                         key={date}
@@ -760,13 +763,13 @@ export function WeeklyOverviewView({
                           className={`text-[11px] font-mono tabular-nums mt-1 ${
                             isOverCap
                               ? 'text-red-700 font-semibold'
-                              : isFull
+                              : isClosed || isFull
                                 ? 'text-amber-700 font-semibold'
                                 : 'text-slate-500'
                           }`}
                         >
-                          {dayLimit > 0
-                            ? `${quotaCount}/${dayLimit}${isOverCap ? ' 加開' : isFull ? ' 滿' : ''}`
+                          {dayLimit >= 0
+                            ? `${quotaCount}/${dayLimit}${isOverCap ? ' 加開' : isClosed ? ' 禁' : isFull ? ' 滿' : ''}`
                             : `共休 ${allDayCount} 人`}
                         </div>
                       </th>
@@ -823,7 +826,7 @@ export function WeeklyOverviewView({
                           const blockedByFull =
                             !currentUser.isAdmin &&
                             !entry &&
-                            dayLimit > 0 &&
+                            dayLimit >= 0 &&
                             quotaCount >= dayLimit;
                           const cellEnabled = canEditCell && !blockedByFull && !entry?.isFixed;
 
@@ -842,7 +845,9 @@ export function WeeklyOverviewView({
                                 }}
                                 title={
                                   blockedByFull
-                                    ? `當日排休名額已滿（${quotaCount}/${dayLimit}），請洽管理員`
+                                    ? dayLimit === 0
+                                      ? '當日上限設為 0 位，不開放一般員工劃休，請洽管理員'
+                                      : `當日排休名額已滿（${quotaCount}/${dayLimit}），請洽管理員`
                                     : cellEnabled
                                       ? entry
                                         ? `點擊取消 ${emp.name} 排休`
@@ -863,7 +868,7 @@ export function WeeklyOverviewView({
                                       : 'text-slate-300'
                                 } ${cellEnabled ? 'cursor-pointer' : 'cursor-default'}`}
                               >
-                                {isBusy ? '...' : entry ? '排休' : blockedByFull ? '滿' : '—'}
+                                {isBusy ? '...' : entry ? '排休' : blockedByFull ? (dayLimit === 0 ? '禁' : '滿') : '—'}
                               </button>
                             </td>
                           );

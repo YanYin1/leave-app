@@ -232,8 +232,8 @@ export async function generateScheduleImage({
   const statsParts = [
     `人數 ${employees.length} 人`,
     `本週排休 ${totalLeavesThisWeek} 人次`,
-    ...(dailyMaxLeave > 0 ? [`平日上限 ${dailyMaxLeave} 位`] : []),
-    ...(weekendMaxLeave > 0 ? [`六日上限 ${weekendMaxLeave} 位`] : []),
+    ...(dailyMaxLeave >= 0 ? [`平日上限 ${dailyMaxLeave} 位`] : []),
+    ...(weekendMaxLeave >= 0 ? [`六日上限 ${weekendMaxLeave} 位`] : []),
   ];
   const statsText = statsParts.join('   ·   ');
   ctx.fillStyle = '#475569';
@@ -287,18 +287,21 @@ export async function generateScheduleImage({
     const onDutyCount = Math.max(0, employees.length - row.items.length);
     const dayLimit = getDailyLimitForDate(row.date, dailyMaxLeave, weekendMaxLeave);
     const quotaCount = row.items.filter(({ entry }) => !entry.isFixed).length;
-    const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
+    const isOverCap = dayLimit >= 0 && quotaCount > dayLimit;
+    const isClosed = dayLimit === 0;
     const isFull = dayLimit > 0 && quotaCount === dayLimit;
 
     ctx.font = `500 13px ${SANS_FONT}`;
-    ctx.fillStyle = isOverCap ? '#B91C1C' : isFull ? '#B45309' : '#64748B';
+    ctx.fillStyle = isOverCap ? '#B91C1C' : isClosed || isFull ? '#B45309' : '#64748B';
     const quotaSuffix =
-      dayLimit > 0
+      dayLimit >= 0
         ? isOverCap
           ? `（管理員加開）`
-          : isFull
-            ? `（已滿 ${quotaCount}/${dayLimit}）`
-            : `（${quotaCount}/${dayLimit}）`
+          : isClosed
+            ? `（0 位 · 不開放）`
+            : isFull
+              ? `（已滿 ${quotaCount}/${dayLimit}）`
+              : `（${quotaCount}/${dayLimit}）`
         : '';
     ctx.fillText(
       `休 ${row.items.length} 人 · 班 ${onDutyCount} 人${quotaSuffix}`,

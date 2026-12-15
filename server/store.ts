@@ -241,12 +241,12 @@ function normalizeStore(raw: unknown): StoreDatabase {
 
   const dailyMaxLeave =
     typeof rawSettings.dailyMaxLeave === 'number' && Number.isFinite(rawSettings.dailyMaxLeave)
-      ? Math.max(0, Math.min(20, rawSettings.dailyMaxLeave))
+      ? Math.max(-1, Math.min(20, Math.floor(rawSettings.dailyMaxLeave)))
       : 2;
 
   const weekendMaxLeave =
     typeof rawSettings.weekendMaxLeave === 'number' && Number.isFinite(rawSettings.weekendMaxLeave)
-      ? Math.max(0, Math.min(20, rawSettings.weekendMaxLeave))
+      ? Math.max(-1, Math.min(20, Math.floor(rawSettings.weekendMaxLeave)))
       : 1;
 
   const roles =

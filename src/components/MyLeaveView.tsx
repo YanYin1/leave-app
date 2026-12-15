@@ -112,7 +112,7 @@ export function MyLeaveView({
 
   const weekdayMaxLeave = settings?.dailyMaxLeave ?? 2;
   const weekendMaxLeave = settings?.weekendMaxLeave ?? 1;
-  const hasDailyQuotaRule = weekdayMaxLeave > 0 || weekendMaxLeave > 0;
+  const hasDailyQuotaRule = weekdayMaxLeave >= 0 || weekendMaxLeave >= 0;
 
   const thisWeekStart = getWeekStart();
   const nextWeekStart = addDaysYMD(thisWeekStart, 7);
@@ -216,8 +216,19 @@ export function MyLeaveView({
                 )}
                 {hasDailyQuotaRule && (
                   <span className="text-slate-600 tabular-nums">
-                    平日限額 {weekdayMaxLeave > 0 ? `${weekdayMaxLeave} 位` : '不限'} ／ 六日限額{' '}
-                    {weekendMaxLeave > 0 ? `${weekendMaxLeave} 位` : '不限'}（固休不佔名額）
+                    平日限額{' '}
+                    {weekdayMaxLeave < 0
+                      ? '不限'
+                      : weekdayMaxLeave === 0
+                        ? '0 位（不開放）'
+                        : `${weekdayMaxLeave} 位`}{' '}
+                    ／ 六日限額{' '}
+                    {weekendMaxLeave < 0
+                      ? '不限'
+                      : weekendMaxLeave === 0
+                        ? '0 位（不開放）'
+                        : `${weekendMaxLeave} 位`}
+                    （固休不佔名額）
                   </span>
                 )}
                 {currentUser.isAdmin && (
@@ -461,6 +472,7 @@ export function MyLeaveView({
             const dayLeavesList = leavesByDate.get(date) ?? [];
             const quotaCount = dayLeavesList.filter((l) => !l.isFixed).length;
             const dayLimit = getDailyLimitForDate(date, weekdayMaxLeave, weekendMaxLeave);
+            const isClosed = dayLimit === 0;
             const isFull = dayLimit > 0 && quotaCount >= dayLimit;
             const dateStatus = getDateStatus(date);
             const shortDay = formatWeekdayLabel(idx).replace('週', '');
@@ -472,7 +484,7 @@ export function MyLeaveView({
                 className={`min-h-[54px] rounded-xl border px-1 py-1.5 flex flex-col items-center justify-center gap-0.5 text-center transition-colors cursor-pointer ${
                   myEntry
                     ? 'bg-teal-700 border-teal-700 text-white'
-                    : dateStatus !== 'open'
+                    : dateStatus !== 'open' || isClosed
                       ? 'bg-slate-100/80 border-slate-200 text-slate-400'
                       : isFull
                         ? 'bg-amber-50 border-amber-200 text-amber-900'
@@ -484,7 +496,13 @@ export function MyLeaveView({
                   {formatShortDate(date).split('/')[1]}
                 </span>
                 <span className="text-[10px] font-mono tabular-nums">
-                  {myEntry ? '休' : dayLimit > 0 ? `${quotaCount}/${dayLimit}` : `${dayLeavesList.length}人`}
+                  {myEntry
+                    ? '休'
+                    : isClosed
+                      ? '禁劃'
+                      : dayLimit > 0
+                        ? `${quotaCount}/${dayLimit}`
+                        : `${dayLeavesList.length}人`}
                 </span>
               </button>
             );
@@ -504,7 +522,7 @@ export function MyLeaveView({
             : weekBanner?.tone === 'not_open' && !currentUser.isAdmin
               ? '此月份尚未開放，將於上個月倒數第二週鎖定後開放'
               : hasDailyQuotaRule
-                ? `平日最多 ${weekdayMaxLeave > 0 ? `${weekdayMaxLeave} 人` : '不限'} · 六日最多 ${weekendMaxLeave > 0 ? `${weekendMaxLeave} 人` : '不限'}（固定休假不佔名額）`
+                ? `平日最多 ${weekdayMaxLeave < 0 ? '不限' : weekdayMaxLeave === 0 ? '0 人（不開放）' : `${weekdayMaxLeave} 人`} · 六日最多 ${weekendMaxLeave < 0 ? '不限' : weekendMaxLeave === 0 ? '0 人（不開放）' : `${weekendMaxLeave} 人`}（固定休假不佔名額）`
                 : '點擊日期按鈕即可一鍵劃定排休或取消'}
         </p>
       </div>
@@ -535,11 +553,13 @@ export function MyLeaveView({
             const warningThreshold = settings?.maxDailyLeaveWarning ?? 3;
             const isCrowded = dayLeaves.length > warningThreshold;
 
+            const isDayClosed = dayLimit === 0;
             const isDayFull = dayLimit > 0 && quotaCount >= dayLimit;
-            const isOverCap = dayLimit > 0 && quotaCount > dayLimit;
+            const isDayUnavailable = dayLimit >= 0 && quotaCount >= dayLimit;
+            const isOverCap = dayLimit >= 0 && quotaCount > dayLimit;
             const dateStatus = getDateStatus(date);
             const canModifyDate = currentUser.isAdmin || dateStatus === 'open';
-            const blockedByQuota = !currentUser.isAdmin && isDayFull && !myEntry;
+            const blockedByQuota = !currentUser.isAdmin && isDayUnavailable && !myEntry;
 
             return (
               <div
@@ -579,20 +599,23 @@ export function MyLeaveView({
                   </div>
 
                   {/* Combined Store Daily Quota Indicator (excluding fixed off-days) */}
-                  {dayLimit > 0 && (
+                  {dayLimit >= 0 && (
                     <div
                       className={`mt-2.5 text-xs font-medium tabular-nums flex items-center justify-between ${
                         isOverCap
                           ? 'text-red-700 font-semibold'
-                          : isDayFull
+                          : isDayClosed || isDayFull
                             ? 'text-amber-700 font-semibold'
                             : 'text-slate-600'
                       }`}
                     >
                       <span>當日排休名額</span>
                       <span className="font-mono">
-                        {quotaCount} / {dayLimit} 位
-                        {isOverCap ? ' (管理員加開)' : isDayFull ? ' (已滿)' : ''}
+                        {isDayClosed
+                          ? isOverCap
+                            ? `${quotaCount} / 0 位 (管理員加開)`
+                            : '0 位（不開放）'
+                          : `${quotaCount} / ${dayLimit} 位${isOverCap ? ' (管理員加開)' : isDayFull ? ' (已滿)' : ''}`}
                       </span>
                     </div>
                   )}
@@ -654,7 +677,9 @@ export function MyLeaveView({
                   ) : blockedByQuota ? (
                     <div className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-medium rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-center">
                       <span>
-                        名額已滿 ({quotaCount}/{dayLimit}) · 請洽管理員
+                        {isDayClosed
+                          ? '當日不開放劃休（0 位）· 請洽管理員'
+                          : `名額已滿 (${quotaCount}/${dayLimit}) · 請洽管理員`}
                       </span>
                     </div>
                   ) : (
@@ -665,7 +690,7 @@ export function MyLeaveView({
                       className={`w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
                         myEntry
                           ? 'bg-teal-700 hover:bg-teal-800 text-white'
-                          : isDayFull && currentUser.isAdmin
+                          : isDayUnavailable && currentUser.isAdmin
                             ? 'bg-amber-700 hover:bg-amber-800 text-white'
                             : 'bg-slate-900 hover:bg-slate-800 text-white'
                       }`}
@@ -676,7 +701,7 @@ export function MyLeaveView({
                           ? '處理中...'
                           : myEntry
                             ? '已排休（點選取消）'
-                            : isDayFull && currentUser.isAdmin
+                            : isDayUnavailable && currentUser.isAdmin
                               ? `管理員加劃（第 ${quotaCount + 1} 位名額）`
                               : '一鍵排休'}
                       </span>

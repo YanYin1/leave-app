@@ -113,8 +113,14 @@ function normalizeDb(raw: unknown): StoreDatabase {
     settings: {
       storeName: typeof s.storeName === 'string' && s.storeName.trim() ? s.storeName : defaults.settings.storeName,
       roles,
-      dailyMaxLeave: typeof s.dailyMaxLeave === 'number' ? Math.max(0, Math.min(20, s.dailyMaxLeave)) : 2,
-      weekendMaxLeave: typeof s.weekendMaxLeave === 'number' ? Math.max(0, Math.min(20, s.weekendMaxLeave)) : 1,
+      dailyMaxLeave:
+        typeof s.dailyMaxLeave === 'number'
+          ? Math.max(-1, Math.min(20, Math.floor(s.dailyMaxLeave)))
+          : 2,
+      weekendMaxLeave:
+        typeof s.weekendMaxLeave === 'number'
+          ? Math.max(-1, Math.min(20, Math.floor(s.weekendMaxLeave)))
+          : 1,
       maxDailyLeaveWarning: typeof s.maxDailyLeaveWarning === 'number' ? s.maxDailyLeaveWarning : 3,
       allowEmployeesViewAll: typeof s.allowEmployeesViewAll === 'boolean' ? s.allowEmployeesViewAll : true,
       showLoginHint: typeof s.showLoginHint === 'boolean' ? s.showLoginHint : true,
@@ -410,7 +416,14 @@ export function localToggleLeave(payload: {
   const dailyMax = isWeekend
     ? (db.settings.weekendMaxLeave ?? 1)
     : (db.settings.dailyMaxLeave ?? 2);
-  if (!actor.isAdmin && dailyMax > 0 && existingIdx === -1) {
+  if (!actor.isAdmin && dailyMax >= 0 && existingIdx === -1) {
+    const periodLabel = isWeekend ? '週六、週日每日' : '平日每日';
+    if (dailyMax === 0) {
+      throw new Error(
+        `${formatShortDate(payload.date)} 不開放一般員工劃休（${periodLabel}上限設為 0 位；如需排休請洽管理員）`,
+      );
+    }
+
     const activeEmployees = db.employees.filter((e) => e.active);
     const activeIdSet = new Set(activeEmployees.map((e) => e.id));
     const fixedEmployeeIds = new Set(
@@ -425,7 +438,6 @@ export function localToggleLeave(payload: {
       }
     }
     if (quotaLeaveEmployeeIds.size >= dailyMax) {
-      const periodLabel = isWeekend ? '週六、週日每日' : '平日每日';
       throw new Error(
         `${formatShortDate(payload.date)} 排休名額已滿（${periodLabel}全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
       );

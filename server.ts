@@ -518,7 +518,14 @@ async function startServer(): Promise<void> {
         const dailyMax = isWeekend
           ? (db.settings.weekendMaxLeave ?? 1)
           : (db.settings.dailyMaxLeave ?? 2);
-        if (!actor.isAdmin && dailyMax > 0 && existingIndex === -1) {
+        if (!actor.isAdmin && dailyMax >= 0 && existingIndex === -1) {
+          const periodLabel = isWeekend ? '週六、週日每日' : '平日每日';
+          if (dailyMax === 0) {
+            throw new Error(
+              `QUOTA:${formatShortMMDD(date)} 不開放一般員工劃休（${periodLabel}上限設為 0 位；如需排休請洽管理員）`,
+            );
+          }
+
           const activeEmployees = db.employees.filter((e) => e.active);
           const activeIdSet = new Set(activeEmployees.map((e) => e.id));
           const fixedEmployeeIds = new Set(
@@ -534,7 +541,6 @@ async function startServer(): Promise<void> {
           }
 
           if (quotaLeaveEmployeeIds.size >= dailyMax) {
-            const periodLabel = isWeekend ? '週六、週日每日' : '平日每日';
             throw new Error(
               `QUOTA:${formatShortMMDD(date)} 排休名額已滿（${periodLabel}全店上限 ${dailyMax} 位，包含正職與計時員；如需新增第 ${dailyMax + 1} 位以上請洽管理員）`,
             );
@@ -770,13 +776,13 @@ async function startServer(): Promise<void> {
         if (req.body?.dailyMaxLeave !== undefined) {
           const parsedMax = Number(req.body.dailyMaxLeave);
           if (Number.isFinite(parsedMax)) {
-            db.settings.dailyMaxLeave = Math.max(0, Math.min(20, Math.floor(parsedMax)));
+            db.settings.dailyMaxLeave = Math.max(-1, Math.min(20, Math.floor(parsedMax)));
           }
         }
         if (req.body?.weekendMaxLeave !== undefined) {
           const parsedWeekendMax = Number(req.body.weekendMaxLeave);
           if (Number.isFinite(parsedWeekendMax)) {
-            db.settings.weekendMaxLeave = Math.max(0, Math.min(20, Math.floor(parsedWeekendMax)));
+            db.settings.weekendMaxLeave = Math.max(-1, Math.min(20, Math.floor(parsedWeekendMax)));
           }
         }
         if (req.body?.maxDailyLeaveWarning !== undefined) {
